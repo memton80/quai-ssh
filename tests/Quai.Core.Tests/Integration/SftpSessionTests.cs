@@ -205,6 +205,17 @@ public sealed class SftpSessionTests : IAsyncLifetime
         Assert.Equal(content, await RunRemoteAsync($"cat '{Remote(name)}'"));
     }
 
+    /// <summary>
+    /// Un premier remplacement réussi dans la session : Quai sait ensuite quel propriétaire le serveur donne à ses fichiers, et
+    /// prend un chemin plus court pour les suivants. Les deux chemins doivent donner le même résultat.
+    /// </summary>
+    private async Task ReplaceOnceAsync()
+    {
+        await RunRemoteAsync($"mkdir '{Remote("autre")}' && echo v1 > '{Remote("autre/premier.txt")}'");
+        await _engine.UploadAsync(LocalFile("premier.txt", "v2"), Remote("autre"), overwrite: true, null, Token);
+        Assert.Equal("v2", await RunRemoteAsync($"cat '{Remote("autre/premier.txt")}' && rm -r '{Remote("autre")}'"));
+    }
+
     private string BigLocalFile(string name)
     {
         var path = _local.File(name);
@@ -273,10 +284,17 @@ public sealed class SftpSessionTests : IAsyncLifetime
         await AssertOnlyFileAsync("base.db", "ORIGINAL");
     }
 
-    [Fact]
-    public async Task A_read_only_server_file_is_neither_replaced_nor_removed()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_read_only_server_file_is_neither_replaced_nor_removed(bool afterAnother)
     {
         SshTestServer.SkipUnlessAvailable();
+        if (afterAnother)
+        {
+            await ReplaceOnceAsync();
+        }
+
         await _engine.UploadAsync(LocalFile("protege.conf", "ORIGINAL"), _remoteRoot, overwrite: true, null, Token);
         await RunRemoteAsync($"chmod 444 '{Remote("protege.conf")}'");
 
@@ -315,10 +333,17 @@ public sealed class SftpSessionTests : IAsyncLifetime
         Assert.Equal("site.conf", await RunRemoteAsync($"ls -A '{Remote("ailleurs")}'"));
     }
 
-    [Fact]
-    public async Task A_file_is_still_replaced_in_a_folder_closed_to_new_files()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_file_is_still_replaced_in_a_folder_closed_to_new_files(bool afterAnother)
     {
         SshTestServer.SkipUnlessAvailable();
+        if (afterAnother)
+        {
+            await ReplaceOnceAsync();
+        }
+
         await RunRemoteAsync($"mkdir '{Remote("ferme")}' && echo ancien > '{Remote("ferme/site.conf")}' && chmod 555 '{Remote("ferme")}'");
 
         await _engine.UploadAsync(LocalFile("site.conf", "nouveau"), Remote("ferme"), overwrite: true, null, Token);
@@ -338,19 +363,41 @@ public sealed class SftpSessionTests : IAsyncLifetime
         var expected = string.Format(rights, SshTestServer.SharedGroup, SshTestServer.User);
         var before = await RunRemoteAsync($"stat -c '%U:%G %a' '{folder}/{name}'");
         Assert.True(before == expected, $"Fichier de départ inattendu ({before}) : relancer tests/integration/start-sshd.sh.");
+        var names = await RunRemoteAsync($"ls -A '{folder}'");
         var content = Guid.NewGuid().ToString("N");
 
         await _engine.UploadAsync(LocalFile(name, content), folder, overwrite: true, null, Token);
 
         Assert.Equal(content, await RunRemoteAsync($"cat '{folder}/{name}'"));
         Assert.Equal(expected, await RunRemoteAsync($"stat -c '%U:%G %a' '{folder}/{name}'"));
-        Assert.Equal("autre-groupe.conf\nautre-proprietaire.conf", await RunRemoteAsync($"ls -A '{folder}'"));
+        Assert.Equal(names, await RunRemoteAsync($"ls -A '{folder}'"));
     }
 
     [Fact]
-    public async Task A_private_file_is_never_readable_by_others_while_it_is_replaced()
+    public async Task Replacing_several_files_in_a_row_keeps_the_permissions_of_each()
     {
         SshTestServer.SkipUnlessAvailable();
+        await RunRemoteAsync($"cd '{_remoteRoot}' && touch a b c d && chmod 755 a && chmod 644 b && chmod 4755 c && chmod 640 d");
+
+        foreach (var name in new[] { "a", "b", "c", "d" })
+        {
+            await _engine.UploadAsync(LocalFile(name, "nouveau"), _remoteRoot, overwrite: true, null, Token);
+        }
+
+        Assert.Equal("a 755 7\nb 644 7\nc 4755 7\nd 640 7", await RunRemoteAsync($"cd '{_remoteRoot}' && stat -c '%n %a %s' *"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_private_file_is_never_readable_by_others_while_it_is_replaced(bool afterAnother)
+    {
+        SshTestServer.SkipUnlessAvailable();
+        if (afterAnother)
+        {
+            await ReplaceOnceAsync();
+        }
+
         await _engine.UploadAsync(LocalFile(".env", "SECRET=1"), _remoteRoot, overwrite: true, null, Token);
         await RunRemoteAsync($"chmod 600 '{Remote(".env")}'");
         await using var observer = await OpenAsync();
@@ -378,8 +425,24 @@ public sealed class SftpSessionTests : IAsyncLifetime
             () => engine.UploadAsync(BigLocalFile("fichier.txt"), _remoteRoot, overwrite: true, new CancelAfter(cancellation, threshold: 512 * 1024), cancellation.Token));
         await AssertOnlyFileAsync("fichier.txt", "ORIGINAL");
 
+        var original = await RunRemoteAsync($"stat -c %i '{Remote("fichier.txt")}'");
         await engine.UploadAsync(LocalFile("fichier.txt", "v2"), _remoteRoot, overwrite: true, null, Token);
+
+        // Un autre fichier a pris sa place : l'original n'a pas été réécrit, donc jamais exposé à une coupure.
         await AssertOnlyFileAsync("fichier.txt", "v2");
+        Assert.NotEqual(original, await RunRemoteAsync($"stat -c %i '{Remote("fichier.txt")}'"));
+    }
+
+    [Fact]
+    public async Task Replacing_works_on_a_server_that_refuses_any_rename()
+    {
+        SshTestServer.SkipUnlessAvailable();
+        await using var locked = await OpenAsync(SshTestServer.NoRenamePort);
+        await _engine.UploadAsync(LocalFile("fichier.txt", "ORIGINAL"), _remoteRoot, overwrite: true, null, Token);
+
+        await new SftpTransferEngine(locked).UploadAsync(LocalFile("fichier.txt", "nouvelle version"), _remoteRoot, overwrite: true, null, Token);
+
+        await AssertOnlyFileAsync("fichier.txt", "nouvelle version");
     }
 
     [Fact]

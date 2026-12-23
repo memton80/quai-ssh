@@ -76,19 +76,24 @@ CONF
   fi
 }
 
-# Trois serveurs sur la même machine : le deuxième présente une autre clé d'hôte, le troisième n'a pas l'extension
-# SFTP « posix-rename » (renommage qui remplace d'un coup), comme bien des serveurs autres qu'OpenSSH.
+# Quatre serveurs sur la même machine : le deuxième présente une autre clé d'hôte, le troisième n'a pas l'extension
+# SFTP « posix-rename » (renommage qui remplace d'un coup), comme bien des serveurs autres qu'OpenSSH, et le quatrième
+# refuse tout renommage (serveur de dépôt verrouillé).
 ALT_PORT=$((PORT + 1))
 BASIC_PORT=$((PORT + 2))
+NO_RENAME_PORT=$((PORT + 3))
 $SUDO mkdir -p /run/sshd
 write_config "$WORK/sshd_config" "$PORT" "$WORK/host_ed25519"
 write_config "$WORK/sshd_config_alt" "$ALT_PORT" "$WORK/host_ed25519_alt"
 write_config "$WORK/sshd_config_basic" "$BASIC_PORT" "$WORK/host_ed25519"
 sed -i 's/^Subsystem sftp internal-sftp$/Subsystem sftp internal-sftp -P posix-rename/' "$WORK/sshd_config_basic"
+write_config "$WORK/sshd_config_no_rename" "$NO_RENAME_PORT" "$WORK/host_ed25519"
+sed -i 's/^Subsystem sftp internal-sftp$/Subsystem sftp internal-sftp -P posix-rename,rename/' "$WORK/sshd_config_no_rename"
 ssh -V 2>&1 | sed 's/^/Serveur de test : /' >&2
 $SUDO "$SSHD" -f "$WORK/sshd_config"
 $SUDO "$SSHD" -f "$WORK/sshd_config_alt"
 $SUDO "$SSHD" -f "$WORK/sshd_config_basic"
+$SUDO "$SSHD" -f "$WORK/sshd_config_no_rename"
 
 OUT="${1:-/dev/stdout}"
 {
@@ -96,6 +101,7 @@ OUT="${1:-/dev/stdout}"
   echo "QUAI_TEST_SSH_PORT=$PORT"
   echo "QUAI_TEST_SSH_ALT_PORT=$ALT_PORT"
   echo "QUAI_TEST_SSH_BASIC_PORT=$BASIC_PORT"
+  echo "QUAI_TEST_SSH_NO_RENAME_PORT=$NO_RENAME_PORT"
   echo "QUAI_TEST_SSH_USER=$USER_NAME"
   echo "QUAI_TEST_SSH_GROUP=$SHARED_GROUP"
   echo "QUAI_TEST_SSH_PASSWORD=$PASSWORD"

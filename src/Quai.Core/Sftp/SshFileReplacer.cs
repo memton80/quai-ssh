@@ -59,8 +59,11 @@ internal sealed class SshFileReplacer(SftpClient client)
                 await SshSftpSession.SendAsync(client, content, partial, overwrite: true, progress, cancellationToken).ConfigureAwait(false);
                 replaced = await Task.Run(() => TryTakePlace(partial, original, lastWriteTimeUtc), CancellationToken.None).ConfigureAwait(false);
             }
-
-            return replaced;
+        }
+        catch (SftpPermissionDeniedException)
+        {
+            // Le fichier est modifiable (déjà vérifié), son dossier non : fermé aux nouveaux fichiers, ou « sticky » (comme /tmp,
+            // où seul le propriétaire d'un fichier peut le remplacer).
         }
         finally
         {
@@ -69,6 +72,8 @@ internal sealed class SshFileReplacer(SftpClient client)
                 await DiscardAsync(partial).ConfigureAwait(false);
             }
         }
+
+        return replaced;
     }
 
     /// <summary>Écrit sur place, faute de mieux. Non interruptible : annulé en route, l'envoi laisserait un fichier tronqué.</summary>
@@ -85,25 +90,16 @@ internal sealed class SshFileReplacer(SftpClient client)
         await using var probe = await client.OpenAsync(path, FileMode.Open, FileAccess.Write, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Crée le fichier provisoire, vide, avec le propriétaire et les droits de l'original ; faux si le serveur refuse.</summary>
+    /// <summary>Crée le fichier provisoire, vide, avec le propriétaire et les droits de l'original ; faux s'il ne peut pas les avoir.</summary>
     private bool TryPrepare(string partial, ISftpFile original)
     {
-        try
-        {
-            client.Open(partial, FileMode.CreateNew, FileAccess.Write).Dispose();
-        }
-        catch (SftpPermissionDeniedException)
-        {
-            // Dossier fermé aux nouveaux fichiers.
-            return false;
-        }
-
+        client.Open(partial, FileMode.CreateNew, FileAccess.Write).Dispose();
         var file = client.Get(partial);
         _ours = (file.UserId, file.GroupId);
         return TryCopyRights(ref file, original);
     }
 
-    /// <summary>Le fichier arrivé au complet prend la place de l'original ; faux si le serveur s'y oppose.</summary>
+    /// <summary>Le fichier arrivé au complet prend la place de l'original ; faux s'il ne peut pas avoir les mêmes droits.</summary>
     private bool TryTakePlace(string partial, ISftpFile original, DateTime lastWriteTimeUtc)
     {
         // Droits revus après l'envoi : écrire dans un fichier lui retire setuid et setgid.
@@ -116,22 +112,14 @@ internal sealed class SshFileReplacer(SftpClient client)
         TrySetDate(file, lastWriteTimeUtc);
         try
         {
-            try
-            {
-                client.RenameFile(partial, original.FullName, isPosix: true);
-            }
-            catch (NotSupportedException)
-            {
-                Swap(partial, original.FullName);
-            }
-
-            return true;
+            client.RenameFile(partial, original.FullName, isPosix: true);
         }
-        catch (SftpPermissionDeniedException)
+        catch (NotSupportedException)
         {
-            // Dossier « sticky » (comme /tmp) : seul le propriétaire d'un fichier peut l'y renommer ou le remplacer.
-            return false;
+            Swap(partial, original.FullName);
         }
+
+        return true;
     }
 
     /// <summary>
