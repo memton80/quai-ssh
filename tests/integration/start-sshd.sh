@@ -45,12 +45,14 @@ $SUDO chmod 600 "$HOME_DIR/.ssh/authorized_keys"
 
 # Fichiers que le compte de test peut modifier sans pouvoir les remplacer par un équivalent : il ne peut pas en reprendre le
 # propriétaire (le premier) ou le groupe (le second), et le troisième est monté seul, comme « docker run -v site.conf:… ».
+# Le premier est ouvert à tous plutôt qu'à un groupe : une ACL par défaut sur /home (machines du CI) peut retirer l'écriture
+# au groupe sans que « 664 » le montre.
 RIGHTS_DIR="$HOME_DIR/droits"
 $SUDO install -d -m 755 -o "$USER_NAME" -g "$USER_NAME" "$RIGHTS_DIR"
 MOUNTED_FILE="$RIGHTS_DIR/monte.conf"
 echo ancien | $SUDO tee "$RIGHTS_DIR/autre-proprietaire.conf" "$RIGHTS_DIR/autre-groupe.conf" "$MOUNTED_FILE" >/dev/null
-$SUDO chown "root:$SHARED_GROUP" "$RIGHTS_DIR/autre-proprietaire.conf"
-$SUDO chmod 664 "$RIGHTS_DIR/autre-proprietaire.conf"
+$SUDO chown root:root "$RIGHTS_DIR/autre-proprietaire.conf"
+$SUDO chmod 666 "$RIGHTS_DIR/autre-proprietaire.conf"
 $SUDO chown "$USER_NAME:root" "$RIGHTS_DIR/autre-groupe.conf"
 $SUDO chmod 640 "$RIGHTS_DIR/autre-groupe.conf"
 $SUDO chown "$USER_NAME:$USER_NAME" "$MOUNTED_FILE"
@@ -97,7 +99,11 @@ write_config "$WORK/sshd_config_no_rename" "$NO_RENAME_PORT" "$WORK/host_ed25519
 write_config "$WORK/sshd_config_no_write" "$NO_WRITE_PORT" "$WORK/host_ed25519" write
 ssh -V 2>&1 | sed 's/^/Serveur de test : /' >&2
 # Le montage n'existe que pour ce serveur (espace de noms à part) et disparaît avec lui.
-$SUDO unshare --mount sh -c 'mount --bind "$1" "$1" && exec "$2" -f "$3"' sh "$MOUNTED_FILE" "$SSHD" "$WORK/sshd_config"
+if ! $SUDO unshare --mount sh -c 'mount --bind "$1" "$1" && exec "$2" -f "$3"' sh "$MOUNTED_FILE" "$SSHD" "$WORK/sshd_config"; then
+  # Conteneur sans le droit de monter : le test de ce fichier est ignoré, les autres tournent.
+  $SUDO rm "$MOUNTED_FILE"
+  $SUDO "$SSHD" -f "$WORK/sshd_config"
+fi
 $SUDO "$SSHD" -f "$WORK/sshd_config_alt"
 $SUDO "$SSHD" -f "$WORK/sshd_config_basic"
 $SUDO "$SSHD" -f "$WORK/sshd_config_no_rename"

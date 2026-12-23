@@ -359,16 +359,17 @@ public sealed class SftpSessionTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("autre-proprietaire.conf", "root:{0} 664")]
-    [InlineData("autre-groupe.conf", "{1}:root 640")]
-    [InlineData("monte.conf", "{1}:{1} 644")]
+    [InlineData("autre-proprietaire.conf", "root:root 666")]
+    [InlineData("autre-groupe.conf", "{0}:root 640")]
+    [InlineData("monte.conf", "{0}:{0} 644")]
     public async Task A_file_that_cannot_be_replaced_by_an_equal_is_updated_in_place(string name, string rights)
     {
         // Les deux premiers changeraient de propriétaire ou de groupe : un serveur web pourrait ne plus pouvoir les lire.
         // Le troisième est monté seul dans un conteneur : le système permet de l'écrire, pas de le remplacer.
         SshTestServer.SkipUnlessAvailable();
         var folder = RemotePath.Combine(_session.HomeDirectory, "droits");
-        var expected = string.Format(rights, SshTestServer.SharedGroup, SshTestServer.User);
+        Assert.SkipUnless(await _session.ExistsAsync(RemotePath.Combine(folder, name), Token), "Serveur de test sans le droit de monter un fichier.");
+        var expected = string.Format(rights, SshTestServer.User);
         var before = await RunRemoteAsync(
             $"cd '{folder}' && stat -c '%U:%G %a' '{name}' && if test -w '{name}'; then echo modifiable; else id; ls -la; getfacl '{name}' 2>&1; cat /proc/self/attr/current 2>&1; fi; true");
         Assert.True(before == $"{expected}\nmodifiable", $"Fichier de départ inattendu, relancer tests/integration/start-sshd.sh :\n{before}");
