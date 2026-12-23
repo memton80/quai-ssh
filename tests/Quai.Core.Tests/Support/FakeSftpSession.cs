@@ -6,9 +6,10 @@ using Renci.SshNet.Sftp;
 namespace Quai.Core.Tests.Support;
 
 /// <summary>Serveur SFTP en mémoire pour tester l'explorateur sans réseau.</summary>
-public sealed class FakeSftpSession : ISftpSession
+/// <param name="ignoreCase">Serveur Windows ou macOS : « Readme.md » et « README.md » désignent le même fichier.</param>
+public sealed class FakeSftpSession(bool ignoreCase = false) : ISftpSession
 {
-    private readonly Dictionary<string, Node> _nodes = new(StringComparer.Ordinal)
+    private readonly Dictionary<string, Node> _nodes = new(ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
     {
         ["/"] = new Node { IsDirectory = true },
         ["/home"] = new Node { IsDirectory = true },
@@ -31,6 +32,9 @@ public sealed class FakeSftpSession : ISftpSession
 
     /// <summary>Erreur levée par la prochaine opération de modification ou de transfert.</summary>
     public Exception? NextError { get; set; }
+
+    /// <summary>Exécuté une fois, juste avant la prochaine création de fichier : un autre utilisateur du serveur agit au même moment.</summary>
+    public Action? BeforeNextCreate { get; set; }
 
     public void AddDirectory(string path, int mode = 0b111_101_101) => _nodes[path] = new Node { IsDirectory = true, Mode = mode };
 
@@ -102,6 +106,9 @@ public sealed class FakeSftpSession : ISftpSession
     public async Task CreateFileAsync(Stream content, string remotePath, IProgress<long>? progress = null, CancellationToken cancellationToken = default)
     {
         ThrowPending();
+        var before = BeforeNextCreate;
+        BeforeNextCreate = null;
+        before?.Invoke();
         if (_nodes.ContainsKey(remotePath))
         {
             throw new SftpException(StatusCode.Failure, "Failure");

@@ -91,7 +91,7 @@ public sealed class SftpSessionTests : IAsyncLifetime
         File.SetLastWriteTimeUtc(source, stamp);
         var uploaded = new List<long>();
 
-        await _engine.UploadAsync(source, _remoteRoot, new Collector(uploaded), Token);
+        await _engine.UploadAsync(source, _remoteRoot, overwrite: true, new Collector(uploaded), Token);
 
         var entry = await EntryAsync("envoi.txt");
         Assert.False(entry.IsDirectory);
@@ -101,7 +101,7 @@ public sealed class SftpSessionTests : IAsyncLifetime
 
         var target = Directory.CreateDirectory(_local.File("retour")).FullName;
         var downloaded = new List<long>();
-        await _engine.DownloadAsync(entry, target, new Collector(downloaded), Token);
+        await _engine.DownloadAsync(entry, target, overwrite: true, new Collector(downloaded), Token);
 
         var copy = Path.Combine(target, "envoi.txt");
         Assert.Equal(File.ReadAllText(source), File.ReadAllText(copy));
@@ -121,7 +121,7 @@ public sealed class SftpSessionTests : IAsyncLifetime
 
         Assert.Equal(4 + 8 + 5000, await SftpTransferEngine.MeasureLocalAsync(source, Token));
         var progress = new List<long>();
-        await _engine.UploadAsync(source, _remoteRoot, new Collector(progress), Token);
+        await _engine.UploadAsync(source, _remoteRoot, overwrite: true, new Collector(progress), Token);
 
         var entry = await EntryAsync("projet");
         Assert.True(entry.IsDirectory);
@@ -131,7 +131,7 @@ public sealed class SftpSessionTests : IAsyncLifetime
         Assert.Contains(await _session.ListAsync(Remote("projet"), Token), e => e is { Name: "vide", IsDirectory: true });
 
         var target = Directory.CreateDirectory(_local.File("copie")).FullName;
-        await _engine.DownloadAsync(entry, target, null, Token);
+        await _engine.DownloadAsync(entry, target, overwrite: true, null, Token);
         Assert.Equal("bbbbbbbb", File.ReadAllText(Path.Combine(target, "projet", "sous", "b.txt")));
         Assert.Equal(5000, new FileInfo(Path.Combine(target, "projet", "sous", "plus", "c.bin")).Length);
         Assert.True(Directory.Exists(Path.Combine(target, "projet", "vide")));
@@ -160,7 +160,7 @@ public sealed class SftpSessionTests : IAsyncLifetime
     public async Task Permissions_are_read_and_changed()
     {
         SshTestServer.SkipUnlessAvailable();
-        await _engine.UploadAsync(LocalFile("script.sh", "#!/bin/sh\n"), _remoteRoot, null, Token);
+        await _engine.UploadAsync(LocalFile("script.sh", "#!/bin/sh\n"), _remoteRoot, overwrite: true, null, Token);
 
         await _session.ChangePermissionsAsync(Remote("script.sh"), 0b111_101_000, Token);
         Assert.Equal("-rwxr-x---", UnixPermissions.ToSymbolic((await EntryAsync("script.sh")).Permissions));
@@ -189,9 +189,9 @@ public sealed class SftpSessionTests : IAsyncLifetime
     public async Task Uploading_over_an_existing_file_replaces_it()
     {
         SshTestServer.SkipUnlessAvailable();
-        await _engine.UploadAsync(LocalFile("fichier.txt", "première version, plus longue"), _remoteRoot, null, Token);
+        await _engine.UploadAsync(LocalFile("fichier.txt", "première version, plus longue"), _remoteRoot, overwrite: true, null, Token);
 
-        await _engine.UploadAsync(LocalFile("fichier.txt", "v2"), _remoteRoot, null, Token);
+        await _engine.UploadAsync(LocalFile("fichier.txt", "v2"), _remoteRoot, overwrite: true, null, Token);
 
         await AssertOnlyFileAsync("fichier.txt", "v2");
     }
@@ -214,14 +214,46 @@ public sealed class SftpSessionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Without_permission_to_replace_an_existing_file_is_left_alone()
+    {
+        SshTestServer.SkipUnlessAvailable();
+        await _engine.UploadAsync(LocalFile("fichier.txt", "ORIGINAL"), _remoteRoot, overwrite: false, null, Token);
+        var source = LocalFile("fichier.txt", "nouvelle version");
+
+        await Assert.ThrowsAsync<DestinationExistsException>(() => _engine.UploadAsync(source, _remoteRoot, overwrite: false, null, Token));
+
+        // Même arrivé juste après la vérification : le serveur refuse de créer un fichier qui existe, sans y toucher.
+        await using (var content = File.OpenRead(source))
+        {
+            await Assert.ThrowsAsync<SftpException>(() => _session.CreateFileAsync(content, Remote("fichier.txt"), null, Token));
+        }
+
+        await AssertOnlyFileAsync("fichier.txt", "ORIGINAL");
+    }
+
+    [Fact]
+    public async Task Without_permission_to_replace_an_existing_local_file_is_left_alone()
+    {
+        SshTestServer.SkipUnlessAvailable();
+        await _engine.UploadAsync(LocalFile("fichier.txt", "distant"), _remoteRoot, overwrite: false, null, Token);
+        var local = LocalFile(Path.Combine("cible", "fichier.txt"), "ORIGINAL LOCAL");
+        var entry = await EntryAsync("fichier.txt");
+
+        await Assert.ThrowsAsync<DestinationExistsException>(() => _engine.DownloadAsync(entry, _local.File("cible"), overwrite: false, null, Token));
+
+        Assert.Equal("ORIGINAL LOCAL", File.ReadAllText(local));
+        Assert.Equal([local], Directory.GetFiles(_local.File("cible")));
+    }
+
+    [Fact]
     public async Task A_cancelled_upload_keeps_the_file_it_was_replacing()
     {
         SshTestServer.SkipUnlessAvailable();
-        await _engine.UploadAsync(LocalFile("base.bin", "ORIGINAL"), _remoteRoot, null, Token);
+        await _engine.UploadAsync(LocalFile("base.bin", "ORIGINAL"), _remoteRoot, overwrite: true, null, Token);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => _engine.UploadAsync(BigLocalFile("base.bin"), _remoteRoot, new CancelAfter(cancellation, threshold: 512 * 1024), cancellation.Token));
+            () => _engine.UploadAsync(BigLocalFile("base.bin"), _remoteRoot, overwrite: true, new CancelAfter(cancellation, threshold: 512 * 1024), cancellation.Token));
 
         await AssertOnlyFileAsync("base.bin", "ORIGINAL");
     }
@@ -231,11 +263,11 @@ public sealed class SftpSessionTests : IAsyncLifetime
     {
         SshTestServer.SkipUnlessAvailable();
         var source = LocalFile("base.db", "ORIGINAL");
-        await _engine.UploadAsync(source, _remoteRoot, null, Token);
+        await _engine.UploadAsync(source, _remoteRoot, overwrite: true, null, Token);
 
         await using (new FileStream(source, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            await Assert.ThrowsAsync<IOException>(() => _engine.UploadAsync(source, _remoteRoot, null, Token));
+            await Assert.ThrowsAsync<IOException>(() => _engine.UploadAsync(source, _remoteRoot, overwrite: true, null, Token));
         }
 
         await AssertOnlyFileAsync("base.db", "ORIGINAL");
@@ -245,11 +277,11 @@ public sealed class SftpSessionTests : IAsyncLifetime
     public async Task A_read_only_server_file_is_neither_replaced_nor_removed()
     {
         SshTestServer.SkipUnlessAvailable();
-        await _engine.UploadAsync(LocalFile("protege.conf", "ORIGINAL"), _remoteRoot, null, Token);
+        await _engine.UploadAsync(LocalFile("protege.conf", "ORIGINAL"), _remoteRoot, overwrite: true, null, Token);
         await RunRemoteAsync($"chmod 444 '{Remote("protege.conf")}'");
 
         await Assert.ThrowsAsync<SftpPermissionDeniedException>(
-            () => _engine.UploadAsync(LocalFile("protege.conf", "nouvelle version"), _remoteRoot, null, Token));
+            () => _engine.UploadAsync(LocalFile("protege.conf", "nouvelle version"), _remoteRoot, overwrite: true, null, Token));
 
         await AssertOnlyFileAsync("protege.conf", "ORIGINAL");
     }
@@ -259,12 +291,12 @@ public sealed class SftpSessionTests : IAsyncLifetime
     {
         SshTestServer.SkipUnlessAvailable();
         var source = LocalFile("deploy.sh", "v1");
-        await _engine.UploadAsync(source, _remoteRoot, null, Token);
+        await _engine.UploadAsync(source, _remoteRoot, overwrite: true, null, Token);
         await RunRemoteAsync($"chgrp {SshTestServer.SharedGroup} '{Remote("deploy.sh")}' && chmod 750 '{Remote("deploy.sh")}'");
         File.WriteAllText(source, "v2");
         File.SetLastWriteTimeUtc(source, new DateTime(2024, 5, 17, 10, 30, 0, DateTimeKind.Utc));
 
-        await _engine.UploadAsync(source, _remoteRoot, null, Token);
+        await _engine.UploadAsync(source, _remoteRoot, overwrite: true, null, Token);
 
         Assert.Equal($"750 {SshTestServer.SharedGroup} 1715941800", await RunRemoteAsync($"stat -c '%a %G %Y' '{Remote("deploy.sh")}'"));
         await AssertOnlyFileAsync("deploy.sh", "v2");
@@ -276,7 +308,7 @@ public sealed class SftpSessionTests : IAsyncLifetime
         SshTestServer.SkipUnlessAvailable();
         await RunRemoteAsync($"mkdir '{Remote("ailleurs")}' && echo ancien > '{Remote("ailleurs/site.conf")}' && ln -s ailleurs/site.conf '{Remote("site.conf")}'");
 
-        await _engine.UploadAsync(LocalFile("site.conf", "nouveau"), _remoteRoot, null, Token);
+        await _engine.UploadAsync(LocalFile("site.conf", "nouveau"), _remoteRoot, overwrite: true, null, Token);
 
         Assert.True((await EntryAsync("site.conf")).IsSymbolicLink);
         Assert.Equal("nouveau", await RunRemoteAsync($"cat '{Remote("ailleurs/site.conf")}'"));
@@ -289,7 +321,7 @@ public sealed class SftpSessionTests : IAsyncLifetime
         SshTestServer.SkipUnlessAvailable();
         await RunRemoteAsync($"mkdir '{Remote("ferme")}' && echo ancien > '{Remote("ferme/site.conf")}' && chmod 555 '{Remote("ferme")}'");
 
-        await _engine.UploadAsync(LocalFile("site.conf", "nouveau"), Remote("ferme"), null, Token);
+        await _engine.UploadAsync(LocalFile("site.conf", "nouveau"), Remote("ferme"), overwrite: true, null, Token);
 
         Assert.Equal("nouveau", await RunRemoteAsync($"cat '{Remote("ferme/site.conf")}'"));
         await RunRemoteAsync($"chmod 755 '{Remote("ferme")}'");
@@ -308,7 +340,7 @@ public sealed class SftpSessionTests : IAsyncLifetime
         Assert.True(before == expected, $"Fichier de départ inattendu ({before}) : relancer tests/integration/start-sshd.sh.");
         var content = Guid.NewGuid().ToString("N");
 
-        await _engine.UploadAsync(LocalFile(name, content), folder, null, Token);
+        await _engine.UploadAsync(LocalFile(name, content), folder, overwrite: true, null, Token);
 
         Assert.Equal(content, await RunRemoteAsync($"cat '{folder}/{name}'"));
         Assert.Equal(expected, await RunRemoteAsync($"stat -c '%U:%G %a' '{folder}/{name}'"));
@@ -319,14 +351,14 @@ public sealed class SftpSessionTests : IAsyncLifetime
     public async Task A_private_file_is_never_readable_by_others_while_it_is_replaced()
     {
         SshTestServer.SkipUnlessAvailable();
-        await _engine.UploadAsync(LocalFile(".env", "SECRET=1"), _remoteRoot, null, Token);
+        await _engine.UploadAsync(LocalFile(".env", "SECRET=1"), _remoteRoot, overwrite: true, null, Token);
         await RunRemoteAsync($"chmod 600 '{Remote(".env")}'");
         await using var observer = await OpenAsync();
         var seen = new List<string>();
         var spy = new OnFirstReport(() => seen.AddRange(
             observer.ListAsync(_remoteRoot, Token).GetAwaiter().GetResult().Select(e => UnixPermissions.ToSymbolic(e.Permissions))));
 
-        await _engine.UploadAsync(BigLocalFile(".env"), _remoteRoot, spy, Token);
+        await _engine.UploadAsync(BigLocalFile(".env"), _remoteRoot, overwrite: true, spy, Token);
 
         Assert.NotEmpty(seen);
         Assert.All(seen, mode => Assert.Equal("-rw-------", mode));
@@ -339,14 +371,14 @@ public sealed class SftpSessionTests : IAsyncLifetime
         SshTestServer.SkipUnlessAvailable();
         await using var basic = await OpenAsync(SshTestServer.BasicPort);
         var engine = new SftpTransferEngine(basic);
-        await _engine.UploadAsync(LocalFile("fichier.txt", "ORIGINAL"), _remoteRoot, null, Token);
+        await _engine.UploadAsync(LocalFile("fichier.txt", "ORIGINAL"), _remoteRoot, overwrite: true, null, Token);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => engine.UploadAsync(BigLocalFile("fichier.txt"), _remoteRoot, new CancelAfter(cancellation, threshold: 512 * 1024), cancellation.Token));
+            () => engine.UploadAsync(BigLocalFile("fichier.txt"), _remoteRoot, overwrite: true, new CancelAfter(cancellation, threshold: 512 * 1024), cancellation.Token));
         await AssertOnlyFileAsync("fichier.txt", "ORIGINAL");
 
-        await engine.UploadAsync(LocalFile("fichier.txt", "v2"), _remoteRoot, null, Token);
+        await engine.UploadAsync(LocalFile("fichier.txt", "v2"), _remoteRoot, overwrite: true, null, Token);
         await AssertOnlyFileAsync("fichier.txt", "v2");
     }
 
@@ -354,12 +386,12 @@ public sealed class SftpSessionTests : IAsyncLifetime
     public async Task A_refused_download_keeps_the_local_file_it_was_replacing()
     {
         SshTestServer.SkipUnlessAvailable();
-        await _engine.UploadAsync(LocalFile("prive.txt", "distant"), _remoteRoot, null, Token);
+        await _engine.UploadAsync(LocalFile("prive.txt", "distant"), _remoteRoot, overwrite: true, null, Token);
         await RunRemoteAsync($"chmod 000 '{Remote("prive.txt")}'");
         var local = LocalFile(Path.Combine("cible", "prive.txt"), "ORIGINAL LOCAL");
 
         await Assert.ThrowsAsync<SftpPermissionDeniedException>(
-            async () => await _engine.DownloadAsync(await EntryAsync("prive.txt"), _local.File("cible"), null, Token));
+            async () => await _engine.DownloadAsync(await EntryAsync("prive.txt"), _local.File("cible"), overwrite: true, null, Token));
 
         Assert.Equal("ORIGINAL LOCAL", File.ReadAllText(local));
         Assert.Equal([local], Directory.GetFiles(_local.File("cible")));
@@ -369,13 +401,13 @@ public sealed class SftpSessionTests : IAsyncLifetime
     public async Task A_cancelled_download_keeps_the_local_file_it_was_replacing()
     {
         SshTestServer.SkipUnlessAvailable();
-        await _engine.UploadAsync(BigLocalFile("gros.bin"), _remoteRoot, null, Token);
+        await _engine.UploadAsync(BigLocalFile("gros.bin"), _remoteRoot, overwrite: true, null, Token);
         var entry = await EntryAsync("gros.bin");
         var local = LocalFile(Path.Combine("cible", "gros.bin"), "ORIGINAL LOCAL");
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => _engine.DownloadAsync(entry, _local.File("cible"), new CancelAfter(cancellation, threshold: 512 * 1024), cancellation.Token));
+            () => _engine.DownloadAsync(entry, _local.File("cible"), overwrite: true, new CancelAfter(cancellation, threshold: 512 * 1024), cancellation.Token));
 
         Assert.Equal("ORIGINAL LOCAL", File.ReadAllText(local));
         Assert.Equal([local], Directory.GetFiles(_local.File("cible")));
@@ -395,7 +427,7 @@ public sealed class SftpSessionTests : IAsyncLifetime
         var progress = new CancelAfter(cancellation, threshold: 512 * 1024);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => _engine.UploadAsync(big, _remoteRoot, progress, cancellation.Token));
+            () => _engine.UploadAsync(big, _remoteRoot, overwrite: true, progress, cancellation.Token));
 
         Assert.True(progress.Last < 64L * 1024 * 1024);
         Assert.False(await _session.ExistsAsync(Remote("gros.bin"), Token));
@@ -411,13 +443,13 @@ public sealed class SftpSessionTests : IAsyncLifetime
             stream.SetLength(64L * 1024 * 1024);
         }
 
-        await _engine.UploadAsync(big, _remoteRoot, null, Token);
+        await _engine.UploadAsync(big, _remoteRoot, overwrite: true, null, Token);
         var entry = await EntryAsync("gros.bin");
         var target = Directory.CreateDirectory(_local.File("cible")).FullName;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => _engine.DownloadAsync(entry, target, new CancelAfter(cancellation, threshold: 512 * 1024), cancellation.Token));
+            () => _engine.DownloadAsync(entry, target, overwrite: true, new CancelAfter(cancellation, threshold: 512 * 1024), cancellation.Token));
 
         Assert.False(File.Exists(Path.Combine(target, "gros.bin")));
     }
@@ -427,7 +459,7 @@ public sealed class SftpSessionTests : IAsyncLifetime
     {
         SshTestServer.SkipUnlessAvailable();
         await _session.CreateDirectoryAsync(Remote("cible"), Token);
-        await _engine.UploadAsync(LocalFile("dans-cible.txt", "x"), Remote("cible"), null, Token);
+        await _engine.UploadAsync(LocalFile("dans-cible.txt", "x"), Remote("cible"), overwrite: true, null, Token);
         await RunRemoteAsync($"ln -s '{Remote("cible")}' '{Remote("lien")}'");
 
         var link = await EntryAsync("lien");
@@ -445,7 +477,7 @@ public sealed class SftpSessionTests : IAsyncLifetime
     public async Task A_link_to_a_file_is_renamed_and_deleted_without_touching_its_target()
     {
         SshTestServer.SkipUnlessAvailable();
-        await _engine.UploadAsync(LocalFile("original.txt", "contenu précieux"), _remoteRoot, null, Token);
+        await _engine.UploadAsync(LocalFile("original.txt", "contenu précieux"), _remoteRoot, overwrite: true, null, Token);
         await RunRemoteAsync($"ln -s '{Remote("original.txt")}' '{Remote("raccourci")}'");
 
         var link = await EntryAsync("raccourci");

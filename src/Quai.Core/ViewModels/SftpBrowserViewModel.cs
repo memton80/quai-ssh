@@ -724,16 +724,24 @@ public sealed partial class SftpBrowserViewModel : ObservableObject, IAsyncDispo
             return;
         }
 
+        // Dossier relu sur le serveur : un fichier a pu y arriver depuis l'affichage.
+        var destination = RemotePath;
+        if (!await LoadRemoteAsync(destination, reportErrors: true))
+        {
+            return;
+        }
+
         var existing = RemoteItems.Where(i => !i.IsParent).Select(i => i.Name).ToHashSet(StringComparer.Ordinal);
+        existing.UnionWith(QueuedNames(TransferDirection.Upload, destination));
+        existing.UnionWith(await FindOnServerAsync(destination, [.. sources.Select(s => s.Name).Where(n => !existing.Contains(n))]));
         if (!await ConfirmOverwriteAsync([.. sources.Select(s => s.Name).Where(existing.Contains)]))
         {
             return;
         }
 
-        var destination = RemotePath;
         foreach (var (path, name) in sources)
         {
-            Enqueue(new TransferItemViewModel(TransferDirection.Upload, name, path, destination));
+            Enqueue(new TransferItemViewModel(TransferDirection.Upload, name, path, destination, overwrite: existing.Contains(name)));
         }
     }
 
@@ -750,16 +758,25 @@ public sealed partial class SftpBrowserViewModel : ObservableObject, IAsyncDispo
             return;
         }
 
+        // Dossier relu sur le disque : un fichier a pu y être enregistré depuis l'affichage.
+        var destination = LocalPath;
+        LoadLocal(destination, reportErrors: false);
         var existing = LocalItems.Where(i => !i.IsParent).Select(i => i.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        existing.UnionWith(QueuedNames(TransferDirection.Download, destination).Select(SftpTransferEngine.ToLocalName));
         if (!await ConfirmOverwriteAsync([.. targets.Select(t => SftpTransferEngine.ToLocalName(t.Name)).Where(existing.Contains)]))
         {
             return;
         }
 
-        var destination = LocalPath;
         foreach (var item in targets)
         {
-            Enqueue(new TransferItemViewModel(TransferDirection.Download, item.Name, item.FullPath, destination, item.Remote));
+            Enqueue(new TransferItemViewModel(
+                TransferDirection.Download,
+                item.Name,
+                item.FullPath,
+                destination,
+                item.Remote,
+                overwrite: existing.Contains(SftpTransferEngine.ToLocalName(item.Name))));
         }
     }
 
@@ -804,6 +821,36 @@ public sealed partial class SftpBrowserViewModel : ObservableObject, IAsyncDispo
 
     private static List<FileItemViewModel> Selectable(IEnumerable<FileItemViewModel> items) =>
         [.. items.Where(i => i is { IsParent: false })];
+
+    /// <summary>
+    /// Parmi ces noms absents de la liste, ceux que le serveur connaît quand même : sous Windows ou macOS, « Readme.md » et
+    /// « README.md » sont le même fichier. Demandés tous ensemble : deux allers-retours, quel qu'en soit le nombre.
+    /// </summary>
+    private async Task<IEnumerable<string>> FindOnServerAsync(string directory, IReadOnlyList<string> names)
+    {
+        if (_session is not { } session)
+        {
+            return [];
+        }
+
+        var found = await Task.WhenAll(names.Select(async name =>
+        {
+            try
+            {
+                return await session.ExistsAsync(Sftp.RemotePath.Combine(directory, name));
+            }
+            catch (Exception ex) when (ex is SshException or IOException or ObjectDisposedException)
+            {
+                // Sans réponse : le moteur de transfert, lui, ne remplacera rien sans accord.
+                return false;
+            }
+        }));
+        return names.Where((_, i) => found[i]);
+    }
+
+    /// <summary>Ce que la file d'attente va encore déposer dans ce dossier.</summary>
+    private IEnumerable<string> QueuedNames(TransferDirection direction, string destination) =>
+        Transfers.Where(t => t.IsActive && t.Direction == direction && t.DestinationDirectory == destination).Select(t => t.Name);
 
     private void Enqueue(TransferItemViewModel transfer)
     {
@@ -865,12 +912,12 @@ public sealed partial class SftpBrowserViewModel : ObservableObject, IAsyncDispo
             if (transfer.Direction == TransferDirection.Upload)
             {
                 transfer.TotalBytes = await SftpTransferEngine.MeasureLocalAsync(transfer.Source, token);
-                await engine.UploadAsync(transfer.Source, transfer.DestinationDirectory, progress, token);
+                await engine.UploadAsync(transfer.Source, transfer.DestinationDirectory, transfer.Overwrite, progress, token);
             }
             else
             {
                 transfer.TotalBytes = await engine.MeasureRemoteAsync(transfer.Remote!, token);
-                await engine.DownloadAsync(transfer.Remote!, transfer.DestinationDirectory, progress, token);
+                await engine.DownloadAsync(transfer.Remote!, transfer.DestinationDirectory, transfer.Overwrite, progress, token);
             }
 
             transfer.TransferredBytes = transfer.TotalBytes;
@@ -1074,6 +1121,7 @@ public sealed partial class SftpBrowserViewModel : ObservableObject, IAsyncDispo
         SftpPermissionDeniedException => _strings.Get("Sftp_PermissionDenied"),
         SftpPathNotFoundException => _strings.Get("Sftp_PathNotFound"),
         UnauthorizedAccessException => _strings.Get("Sftp_PermissionDenied"),
+        DestinationExistsException existing => _strings.Format("Sftp_DestinationAppeared", existing.Name),
         _ => error.Message,
     };
 

@@ -62,27 +62,33 @@ public sealed class SftpTransferEngine
     }
 
     /// <summary>Envoie un fichier ou un dossier (récursivement) dans <paramref name="remoteDirectory"/>.</summary>
+    /// <param name="overwrite">Remplacer les fichiers déjà présents ; faux : aucun n'est touché, le transfert échoue.</param>
+    /// <exception cref="DestinationExistsException">Un fichier existe déjà et <paramref name="overwrite"/> est faux.</exception>
     public async Task UploadAsync(
         string localPath,
         string remoteDirectory,
+        bool overwrite,
         IProgress<long>? progress = null,
         CancellationToken cancellationToken = default)
     {
         var counter = new Counter(progress);
         var remotePath = RemotePath.Combine(remoteDirectory, Path.GetFileName(Path.TrimEndingDirectorySeparator(localPath)));
         var exists = await _session.ExistsAsync(remotePath, cancellationToken).ConfigureAwait(false);
-        await UploadCoreAsync(localPath, remotePath, exists, counter, cancellationToken).ConfigureAwait(false);
+        await UploadCoreAsync(localPath, remotePath, exists, overwrite, counter, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Récupère un fichier ou un dossier (récursivement) dans <paramref name="localDirectory"/>.</summary>
+    /// <param name="overwrite">Remplacer les fichiers déjà présents ; faux : aucun n'est touché, le transfert échoue.</param>
+    /// <exception cref="DestinationExistsException">Un fichier existe déjà et <paramref name="overwrite"/> est faux.</exception>
     public async Task DownloadAsync(
         RemoteEntry entry,
         string localDirectory,
+        bool overwrite,
         IProgress<long>? progress = null,
         CancellationToken cancellationToken = default)
     {
         var counter = new Counter(progress);
-        await DownloadCoreAsync(entry, Path.Combine(localDirectory, ToLocalName(entry.Name)), counter, cancellationToken).ConfigureAwait(false);
+        await DownloadCoreAsync(entry, Path.Combine(localDirectory, ToLocalName(entry.Name)), overwrite, counter, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Supprime un fichier, ou un dossier et tout son contenu.</summary>
@@ -133,7 +139,8 @@ public sealed class SftpTransferEngine
         });
 
     /// <param name="exists">La destination est déjà sur le serveur.</param>
-    private async Task UploadCoreAsync(string localPath, string remotePath, bool exists, Counter counter, CancellationToken cancellationToken)
+    private async Task UploadCoreAsync(
+        string localPath, string remotePath, bool exists, bool overwrite, Counter counter, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -158,7 +165,8 @@ public sealed class SftpTransferEngine
                     continue;
                 }
 
-                await UploadCoreAsync(child.FullName, RemotePath.Combine(remotePath, child.Name), present.Contains(child.Name), counter, cancellationToken).ConfigureAwait(false);
+                await UploadCoreAsync(
+                    child.FullName, RemotePath.Combine(remotePath, child.Name), present.Contains(child.Name), overwrite, counter, cancellationToken).ConfigureAwait(false);
             }
 
             return;
@@ -171,9 +179,13 @@ public sealed class SftpTransferEngine
         {
             await TryAsync(() => _session.SetLastWriteTimeAsync(remotePath, lastWriteTimeUtc, cancellationToken)).ConfigureAwait(false);
         }
-        else
+        else if (overwrite)
         {
             await _session.ReplaceFileAsync(content, remotePath, lastWriteTimeUtc, counter.ForFile(), cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            throw new DestinationExistsException(RemotePath.GetName(remotePath));
         }
 
         counter.CompleteFile(content.Length);
@@ -217,7 +229,8 @@ public sealed class SftpTransferEngine
         }
     }
 
-    private async Task DownloadCoreAsync(RemoteEntry entry, string localPath, Counter counter, CancellationToken cancellationToken)
+    private async Task DownloadCoreAsync(
+        RemoteEntry entry, string localPath, bool overwrite, Counter counter, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -231,7 +244,7 @@ public sealed class SftpTransferEngine
                     continue;
                 }
 
-                await DownloadCoreAsync(child, Path.Combine(localPath, ToLocalName(child.Name)), counter, cancellationToken).ConfigureAwait(false);
+                await DownloadCoreAsync(child, Path.Combine(localPath, ToLocalName(child.Name)), overwrite, counter, cancellationToken).ConfigureAwait(false);
             }
 
             return;
@@ -239,6 +252,11 @@ public sealed class SftpTransferEngine
 
         if (File.Exists(localPath))
         {
+            if (!overwrite)
+            {
+                throw new DestinationExistsException(Path.GetFileName(localPath));
+            }
+
             // En lecture seule ou ouvert par une autre application : refusé tout de suite, pas après le téléchargement.
             using var probe = new FileStream(localPath, FileMode.Open, FileAccess.Write, FileShare.None);
         }
@@ -247,7 +265,13 @@ public sealed class SftpTransferEngine
         try
         {
             await _session.DownloadFileAsync(entry.FullPath, partial, counter.ForFile(), cancellationToken).ConfigureAwait(false);
-            File.Move(partial, localPath, overwrite: true);
+            if (!overwrite && File.Exists(localPath))
+            {
+                // Enregistré pendant le téléchargement par une autre application.
+                throw new DestinationExistsException(Path.GetFileName(localPath));
+            }
+
+            File.Move(partial, localPath, overwrite);
         }
         catch
         {
