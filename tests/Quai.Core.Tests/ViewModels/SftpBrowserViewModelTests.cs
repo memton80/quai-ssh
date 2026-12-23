@@ -280,6 +280,59 @@ public sealed class SftpBrowserViewModelTests : IDisposable
         Assert.Contains("delete /home/alice/gros.bin", _remote.OperationsAtDispose!);
     }
 
+    private async Task<(SftpSessionsViewModel Sessions, SftpBrowserViewModel Tab)> TransferringTabAsync(params string[] files)
+    {
+        _factory.SftpSessions.Enqueue(() => _remote);
+        _remote.TransferGate = new TaskCompletionSource();
+        var sessions = new SftpSessionsViewModel(_factory, _dialogs, new KeyStrings(), new ImmediateDispatcher());
+        var tab = sessions.Open(_profile);
+        await WaitForAsync(() => tab.IsConnected);
+        await tab.UploadAsync(files.Select(name => LocalFile(name, new string('x', 1000))));
+        await WaitForAsync(() => tab.Transfers[0].TransferredBytes > 0);
+        return (sessions, tab);
+    }
+
+    [Fact]
+    public async Task Closing_a_tab_during_transfers_asks_first_and_refusing_interrupts_nothing()
+    {
+        var (sessions, tab) = await TransferringTabAsync("un.bin", "deux.bin");
+        _dialogs.ConfirmResult = false;
+
+        Assert.False(await sessions.RequestCloseAsync(tab));
+
+        Assert.Equal("Shutdown_Transfers(2)", Assert.Single(_dialogs.Confirmations));
+        Assert.Same(tab, Assert.Single(sessions.Tabs));
+        _remote.TransferGate!.SetResult();
+        await WaitForAsync(() => tab.Transfers.All(t => !t.IsActive));
+        Assert.All(tab.Transfers, t => Assert.Equal(TransferStatus.Completed, t.Status));
+    }
+
+    [Fact]
+    public async Task Closing_a_tab_during_a_transfer_interrupts_it_once_accepted()
+    {
+        var (sessions, tab) = await TransferringTabAsync("gros.bin");
+
+        Assert.True(await sessions.RequestCloseAsync(tab));
+
+        Assert.Equal("Shutdown_OneTransfer", Assert.Single(_dialogs.Confirmations));
+        Assert.Empty(sessions.Tabs);
+        Assert.Equal(TransferStatus.Cancelled, tab.Transfers[0].Status);
+        Assert.False(_remote.Contains("/home/alice/gros.bin"));
+    }
+
+    [Fact]
+    public async Task Closing_a_tab_whose_transfers_are_finished_asks_nothing()
+    {
+        var (sessions, tab) = await TransferringTabAsync("un.bin");
+        _remote.TransferGate!.SetResult();
+        await WaitForAsync(() => tab.Transfers.All(t => !t.IsActive));
+
+        Assert.True(await sessions.RequestCloseAsync(tab));
+
+        Assert.Empty(_dialogs.Confirmations);
+        Assert.Empty(sessions.Tabs);
+    }
+
     [Fact]
     public async Task A_pending_transfer_can_be_cancelled_before_it_starts()
     {

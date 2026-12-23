@@ -1047,6 +1047,9 @@
   <data name="Sftp_StopEditsConfirm" xml:space="preserve">
     <value>Arrêter quand même</value>
   </data>
+  <data name="Sftp_CloseWithTransfersTitle" xml:space="preserve">
+    <value>Fermer cet explorateur ?</value>
+  </data>
   <data name="Sftp_CloseWithEditsConfirm" xml:space="preserve">
     <value>Fermer quand même</value>
   </data>

@@ -483,10 +483,25 @@ public sealed partial class SftpBrowserViewModel : ObservableObject, IAsyncDispo
     }
 
     /// <summary>
-    /// Avant de fermer l'onglet : renvoie ce qui peut l'être, puis demande confirmation s'il reste des modifications
-    /// qui seraient perdues. Retourne faux si l'utilisateur garde l'onglet ouvert.
+    /// Avant de fermer l'onglet : demande confirmation si des transferts seraient interrompus, puis renvoie les fichiers
+    /// modifiés qui peuvent l'être et demande confirmation s'il reste des modifications qui seraient perdues. Retourne faux si
+    /// l'utilisateur garde l'onglet ouvert (rien n'est alors interrompu).
     /// </summary>
-    public Task<bool> PrepareCloseAsync() => ConfirmDiscardUnsentEditsAsync("Sftp_CloseWithEditsConfirm");
+    public async Task<bool> PrepareCloseAsync()
+    {
+        // Le renvoi d'un fichier modifié (non annulable) ne compte pas : la fermeture attend qu'il soit fini.
+        var interrupted = Transfers.Count(t => t.IsActive && t.IsCancellable);
+        if (interrupted > 0 && !await _dialogs.ConfirmAsync(
+            _strings.Get("Sftp_CloseWithTransfersTitle"),
+            interrupted == 1 ? _strings.Get("Shutdown_OneTransfer") : _strings.Format("Shutdown_Transfers", interrupted),
+            _strings.Get("Sftp_CloseWithEditsConfirm"),
+            isDestructive: true))
+        {
+            return false;
+        }
+
+        return await ConfirmDiscardUnsentEditsAsync("Sftp_CloseWithEditsConfirm");
+    }
 
     private async Task<bool> ConfirmDiscardUnsentEditsAsync(string confirmKey)
     {

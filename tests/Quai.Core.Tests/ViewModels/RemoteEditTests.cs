@@ -40,6 +40,16 @@ public sealed class RemoteEditTests : IDisposable
         return vm;
     }
 
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Condition non atteinte dans le délai.");
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+    }
+
     private static FileItemViewModel Item(SftpBrowserViewModel vm, string name) => vm.RemoteItems.Single(i => i.Name == name);
 
     private async Task<(SftpBrowserViewModel Vm, RemoteEdit Edit)> EditingAsync(string name = "nginx.conf")
@@ -308,6 +318,28 @@ public sealed class RemoteEditTests : IDisposable
         _dialogs.ConfirmResult = true;
         Assert.True(await sessions.RequestCloseAsync(vm));
         Assert.Empty(sessions.Tabs);
+    }
+
+    [Fact]
+    public async Task Closing_a_tab_while_a_modified_file_is_being_sent_waits_for_it_without_asking()
+    {
+        _factory.SftpSessions.Enqueue(() => _remote);
+        var sessions = new SftpSessionsViewModel(_factory, _dialogs, new KeyStrings(), new ImmediateDispatcher(), launcher: _launcher, editFiles: _files);
+        var vm = sessions.Open(_profile);
+        await vm.EditRemoteAsync(Item(vm, "nginx.conf"));
+        var edit = Assert.Single(vm.Edits);
+        File.WriteAllText(edit.LocalPath, "worker_processes 9;");
+        _remote.TransferGate = new TaskCompletionSource();
+        var sending = vm.UploadEditAsync(edit);
+        await WaitForAsync(() => vm.Transfers.Any(t => t.IsActive));
+
+        var closing = sessions.RequestCloseAsync(vm);
+        _remote.TransferGate.SetResult();
+        await sending;
+
+        Assert.True(await closing);
+        Assert.Empty(_dialogs.Confirmations);
+        Assert.Equal("worker_processes 9;", _remote.ReadText("/home/alice/nginx.conf"));
     }
 
     [Fact]

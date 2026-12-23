@@ -48,6 +48,7 @@ Tout ce que Quai SSH sait faire, en détail. Pour une présentation rapide, voir
 - Vous pouvez lancer Quai SSH plusieurs fois, par exemple pour garder un terminal d'un côté et les fichiers de l'autre. Les fenêtres partagent le carnet, les snippets et les réglages : rien de ce que l'une enregistre n'est perdu par l'autre, et chacune montre les nouveautés du carnet et des snippets quand vous y revenez (les réglages, à son prochain lancement).
 
 **Fermeture et mises à jour**
+- Fermer un onglet SFTP pendant un transfert demande confirmation, comme fermer la fenêtre.
 - Fermer la fenêtre avec des sessions ouvertes demande confirmation (sessions et transferts en cours listés), puis chaque connexion est fermée proprement : déconnexion SSH, transferts interrompus, fichiers incomplets supprimés.
 - Au démarrage, un bandeau signale qu'une nouvelle version est publiée dans les Releases GitHub (désactivable dans les réglages). **« Mettre à jour »** fait tout, comme un navigateur : téléchargement de l'installateur (progression, annulable), vérification de son empreinte SHA-256, puis Quai SSH se ferme (en demandant confirmation s'il reste des sessions ouvertes), s'installe en silencieux et redémarre tout seul. Version portable (zip) : le bouton ouvre la page de la release.
 
