@@ -369,8 +369,9 @@ public sealed class SftpSessionTests : IAsyncLifetime
         SshTestServer.SkipUnlessAvailable();
         var folder = RemotePath.Combine(_session.HomeDirectory, "droits");
         var expected = string.Format(rights, SshTestServer.SharedGroup, SshTestServer.User);
-        var before = await RunRemoteAsync($"stat -c '%U:%G %a' '{folder}/{name}'");
-        Assert.True(before == expected, $"Fichier de départ inattendu ({before}) : relancer tests/integration/start-sshd.sh.");
+        var before = await RunRemoteAsync(
+            $"cd '{folder}' && stat -c '%U:%G %a' '{name}' && if test -w '{name}'; then echo modifiable; else id; ls -la; getfacl '{name}' 2>&1; cat /proc/self/attr/current 2>&1; fi; true");
+        Assert.True(before == $"{expected}\nmodifiable", $"Fichier de départ inattendu, relancer tests/integration/start-sshd.sh :\n{before}");
         var names = await RunRemoteAsync($"ls -Ai '{folder}'");
         var content = Guid.NewGuid().ToString("N");
 
