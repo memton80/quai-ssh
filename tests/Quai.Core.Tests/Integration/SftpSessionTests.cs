@@ -385,13 +385,14 @@ public sealed class SftpSessionTests : IAsyncLifetime
     public async Task A_running_program_is_replaced_like_any_other_file()
     {
         // Linux refuse d'écrire dans un programme en cours d'exécution, mais laisse un autre fichier prendre sa place.
+        // Copié sous son propre nom : sur certaines distributions, « sleep » est un binaire commun à tous les outils, qui s'y fie.
         SshTestServer.SkipUnlessAvailable();
-        var program = Remote("serveur");
+        var program = Remote("sleep");
         await RunRemoteAsync($"cp /bin/sleep '{program}' && chmod 750 '{program}'");
-        var process = await RunRemoteAsync(
-            $"'{program}' 60 </dev/null >/dev/null 2>&1 & until readlink /proc/$!/exe | grep -q '/serveur$'; do sleep 0.05; done; echo $!");
+        var process = await RunRemoteAsync($"'{program}' 60 </dev/null >/dev/null 2>&1 & sleep 0.3; echo $!");
+        Assert.Equal(program, await RunRemoteAsync($"readlink /proc/{process}/exe"));
 
-        await _engine.UploadAsync(LocalFile("serveur", "nouvelle version"), _remoteRoot, overwrite: true, null, Token);
+        await _engine.UploadAsync(LocalFile("sleep", "nouvelle version"), _remoteRoot, overwrite: true, null, Token);
 
         // « kill » réussit : le programme lancé auparavant tournait toujours.
         Assert.Equal("nouvelle version\n750", await RunRemoteAsync($"kill {process} && cat '{program}' && echo && stat -c %a '{program}'"));
@@ -646,7 +647,9 @@ public sealed class SftpSessionTests : IAsyncLifetime
         var connector = new SshConnector(new KnownHostsStore(temp.File("known_hosts")), new InMemorySecretStore(), prompts, prompts);
         using var client = await connector.ConnectAsync(
             SshTestServer.KeyProfile(SshTestServer.KeyFile), info => new Renci.SshNet.SshClient(info), Token);
-        using var result = client.RunCommand(command);
+        using var result = client.CreateCommand(command);
+        result.CommandTimeout = TimeSpan.FromSeconds(30);
+        result.Execute();
         Assert.Equal(0, result.ExitStatus);
         return result.Result.Trim();
     }
