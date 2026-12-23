@@ -190,9 +190,18 @@ public sealed class RemoteEdit : IDisposable
     }
 }
 
-/// <summary>Dossier des copies locales en cours de modification (<c>%LOCALAPPDATA%\Quai\edits</c>).</summary>
-public sealed class RemoteEditFiles
+/// <summary>
+/// Dossier des copies locales en cours de modification (<c>%LOCALAPPDATA%\Quai\edits</c>). Chaque fenêtre de Quai y a son
+/// sous-dossier, et tient ouvert un verrou à côté tant qu'elle tourne (Windows le relâche même après un arrêt brutal) : au
+/// démarrage, seules les copies de fenêtres qui ne sont plus là sont supprimées.
+/// </summary>
+public sealed class RemoteEditFiles : IDisposable
 {
+    private const string LockExtension = ".verrou";
+
+    private readonly string _window = Guid.NewGuid().ToString("N")[..8];
+    private FileStream? _lock;
+
     public RemoteEditFiles(string root)
     {
         Root = root;
@@ -203,24 +212,73 @@ public sealed class RemoteEditFiles
     /// <summary>Nouveau dossier pour une copie : le nom du fichier reste celui du serveur (l'éditeur l'affiche).</summary>
     public string NewLocalPath(string remoteName)
     {
-        var directory = Path.Combine(Root, Guid.NewGuid().ToString("N"));
+        // Le verrou d'abord : le sous-dossier n'existe jamais sans lui, une fenêtre qui démarre ne peut pas le croire abandonné.
+        Directory.CreateDirectory(Root);
+        _lock ??= new FileStream(
+            Path.Combine(Root, _window + LockExtension), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+
+        var directory = Path.Combine(Root, _window, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         return Path.Combine(directory, SftpTransferEngine.ToLocalName(remoteName));
     }
 
-    /// <summary>Copies laissées par une session précédente (fermeture brutale) : supprimées au démarrage.</summary>
+    /// <summary>Copies laissées par une fenêtre fermée brutalement, ou par une version précédente : supprimées au démarrage.</summary>
     public void CleanUp()
+    {
+        if (!Directory.Exists(Root))
+        {
+            return;
+        }
+
+        var locks = Directory.GetFiles(Root, "*" + LockExtension).Select(path => Path.ChangeExtension(path, null));
+        foreach (var directory in Directory.GetDirectories(Root).Union(locks).Where(d => !IsInUse(d)).ToList())
+        {
+            TryDelete(() =>
+            {
+                if (Directory.Exists(directory))
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+
+                File.Delete(directory + LockExtension);
+            });
+        }
+
+        // Refusé s'il reste quelque chose.
+        TryDelete(() => Directory.Delete(Root));
+    }
+
+    /// <summary>Fenêtre fermée : ses copies restantes pourront être supprimées par la prochaine.</summary>
+    public void Dispose() => _lock?.Dispose();
+
+    private static void TryDelete(Action delete)
     {
         try
         {
-            if (Directory.Exists(Root))
-            {
-                Directory.Delete(Root, recursive: true);
-            }
+            delete();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Un fichier encore ouvert ailleurs : on réessaiera au prochain démarrage.
+            // Encore ouvert dans un éditeur : on réessaiera au prochain démarrage.
+        }
+    }
+
+    /// <summary>Vrai si une fenêtre de Quai tient le verrou de ce sous-dossier.</summary>
+    private static bool IsInUse(string directory)
+    {
+        try
+        {
+            using var free = new FileStream(directory + LockExtension, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return false;
+        }
+        catch (FileNotFoundException)
+        {
+            // Aucun verrou : copie d'une version précédente (jusqu'à la 1.2.6), ou fenêtre fermée.
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
         }
     }
 }

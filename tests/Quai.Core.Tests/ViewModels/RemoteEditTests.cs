@@ -23,7 +23,11 @@ public sealed class RemoteEditTests : IDisposable
         _remote.AddFile("/home/alice/deploy.sh", "#!/bin/sh", mode: 0b111_101_101);
     }
 
-    public void Dispose() => _temp.Dispose();
+    public void Dispose()
+    {
+        _files.Dispose();
+        _temp.Dispose();
+    }
 
     private async Task<SftpBrowserViewModel> ConnectedAsync(FakeSftpSession? remote = null)
     {
@@ -350,8 +354,10 @@ public sealed class RemoteEditTests : IDisposable
     [Fact]
     public void Leftover_copies_are_cleaned_at_startup()
     {
-        var old = _files.NewLocalPath("ancien.txt");
-        File.WriteAllText(old, "reste");
+        using (var previous = new RemoteEditFiles(_files.Root))
+        {
+            File.WriteAllText(previous.NewLocalPath("ancien.txt"), "reste");
+        }
 
         _ = new SftpSessionsViewModel(_factory, _dialogs, new KeyStrings(), new ImmediateDispatcher(), editFiles: _files);
 

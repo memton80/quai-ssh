@@ -5,7 +5,7 @@ using Quai.Core.Models;
 
 namespace Quai.Core.Storage;
 
-/// <summary>Réglages de l'application, lus une fois puis enregistrés à chaque modification.</summary>
+/// <summary>Réglages de l'application, enregistrés à chaque modification et relus si une autre fenêtre de Quai les change.</summary>
 public interface ISettingsService
 {
     /// <summary>Déclenché après chaque modification enregistrée.</summary>
@@ -20,10 +20,9 @@ public interface ISettingsService
 
 public sealed class JsonSettingsService : ISettingsService
 {
-    private readonly string _path;
+    private readonly SharedJsonFile<AppSettings> _file;
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
-    private AppSettings? _settings;
 
     public JsonSettingsService(AppPaths paths, ILogger<JsonSettingsService>? logger = null)
         : this(paths.SettingsFile, logger)
@@ -32,8 +31,8 @@ public sealed class JsonSettingsService : ISettingsService
 
     public JsonSettingsService(string path, ILogger<JsonSettingsService>? logger = null)
     {
-        _path = path;
         _logger = logger ?? NullLogger<JsonSettingsService>.Instance;
+        _file = new SharedJsonFile<AppSettings>(path, QuaiJsonContext.Default.AppSettings, _logger);
     }
 
     public event EventHandler? Changed;
@@ -64,10 +63,9 @@ public sealed class JsonSettingsService : ISettingsService
                 return;
             }
 
-            _settings = updated;
             try
             {
-                JsonFile.Write(_path, updated, QuaiJsonContext.Default.AppSettings);
+                _file.Write(updated);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -88,31 +86,18 @@ public sealed class JsonSettingsService : ISettingsService
 
     private AppSettings Load()
     {
-        if (_settings is not null)
-        {
-            return _settings;
-        }
-
+        AppSettings settings;
         try
         {
-            _settings = JsonFile.Read(_path, QuaiJsonContext.Default.AppSettings) ?? new AppSettings();
+            settings = _file.Read();
         }
-        catch (Exception ex) when (ex is JsonException or NotSupportedException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning(ex, "Réglages illisibles, retour aux valeurs par défaut");
-            try
-            {
-                JsonFile.Quarantine(_path);
-            }
-            catch (Exception quarantine) when (quarantine is IOException or UnauthorizedAccessException)
-            {
-                // Le fichier illisible reste en place ; il sera remplacé au prochain enregistrement.
-            }
-
-            _settings = new AppSettings();
+            _logger.LogWarning(ex, "Réglages inaccessibles, valeurs par défaut en attendant");
+            settings = new AppSettings();
         }
 
-        _settings.Normalize();
-        return _settings;
+        settings.Normalize();
+        return settings;
     }
 }
