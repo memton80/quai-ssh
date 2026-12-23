@@ -31,7 +31,7 @@ public sealed class FakeSftpSession : ISftpSession
     /// <summary>Erreur levée par la prochaine opération de modification ou de transfert.</summary>
     public Exception? NextError { get; set; }
 
-    public void AddDirectory(string path) => _nodes[path] = new Node { IsDirectory = true };
+    public void AddDirectory(string path, int mode = 0b111_101_101) => _nodes[path] = new Node { IsDirectory = true, Mode = mode };
 
     public void AddFile(string path, string content = "", int mode = 0b110_100_100) =>
         _nodes[path] = new Node { Content = System.Text.Encoding.UTF8.GetBytes(content), Mode = mode };

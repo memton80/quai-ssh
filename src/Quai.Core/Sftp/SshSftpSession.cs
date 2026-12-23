@@ -140,6 +140,9 @@ internal sealed class SshSftpSession : ISftpSession
         mode |= attributes.OthersCanRead ? UnixPermissions.OthersRead : 0;
         mode |= attributes.OthersCanWrite ? UnixPermissions.OthersWrite : 0;
         mode |= attributes.OthersCanExecute ? UnixPermissions.OthersExecute : 0;
+        mode |= attributes.IsUIDBitSet ? UnixPermissions.SetUserId : 0;
+        mode |= attributes.IsGroupIDBitSet ? UnixPermissions.SetGroupId : 0;
+        mode |= attributes.IsStickyBitSet ? UnixPermissions.Sticky : 0;
         return mode;
     }
 

@@ -162,6 +162,22 @@ public sealed class SftpSessionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Special_bits_are_read_and_survive_a_permission_change()
+    {
+        SshTestServer.SkipUnlessAvailable();
+        await _session.CreateDirectoryAsync(Remote("partage"), Token);
+        await RunRemoteAsync($"chmod 3775 '{Remote("partage")}'");
+
+        var entry = await EntryAsync("partage");
+        Assert.Equal("drwxrwsr-t", UnixPermissions.ToSymbolic(entry.Permissions, isDirectory: true));
+
+        // Ce que fait l'éditeur de droits : retirer la lecture et l'exécution aux autres.
+        await _session.ChangePermissionsAsync(entry.FullPath, entry.Permissions & ~0b101, Token);
+
+        Assert.Equal("3770", await RunRemoteAsync($"stat -c %a '{Remote("partage")}'"));
+    }
+
+    [Fact]
     public async Task Uploading_over_an_existing_file_replaces_it()
     {
         SshTestServer.SkipUnlessAvailable();
@@ -265,7 +281,8 @@ public sealed class SftpSessionTests : IAsyncLifetime
         await Assert.ThrowsAnyAsync<Exception>(() => _session.ListAsync(Remote("absent"), Token));
     }
 
-    private static async Task RunRemoteAsync(string command)
+    /// <summary>Commande lancée sur le serveur ; retourne ce qu'elle affiche.</summary>
+    private static async Task<string> RunRemoteAsync(string command)
     {
         var prompts = new ScriptedPrompts();
         using var temp = new TempDirectory();
@@ -274,6 +291,7 @@ public sealed class SftpSessionTests : IAsyncLifetime
             SshTestServer.KeyProfile(SshTestServer.KeyFile), info => new Renci.SshNet.SshClient(info), Token);
         using var result = client.RunCommand(command);
         Assert.Equal(0, result.ExitStatus);
+        return result.Result.Trim();
     }
 
     private sealed class Collector(List<long> values) : IProgress<long>

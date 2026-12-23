@@ -398,7 +398,8 @@ public sealed partial class SftpBrowserViewModel : ObservableObject, IAsyncDispo
         }
 
         var editor = new PermissionsEditorViewModel(item.Name, entry.Permissions);
-        if (!await _dialogs.EditPermissionsAsync(editor) || editor.Mode == (entry.Permissions & UnixPermissions.Mask))
+        var current = editor.Mode;
+        if (!await _dialogs.EditPermissionsAsync(editor) || editor.Mode == current)
         {
             return;
         }

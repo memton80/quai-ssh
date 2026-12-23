@@ -449,6 +449,48 @@ public sealed class SftpBrowserViewModelTests : IDisposable
         Assert.Equal("-rwxr-----", Item(vm.RemoteItems, "notes.txt").PermissionsText);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Changing_the_permissions_keeps_setuid_setgid_and_sticky(bool typedInOctal)
+    {
+        // Dossier partagé : setgid (les nouveaux fichiers gardent le groupe) et sticky (chacun ne supprime que les siens).
+        _remote.AddDirectory("/home/alice/partage", 0b011_111_111_101);
+        var vm = await ConnectedAsync();
+        _dialogs.OnEditPermissions = editor =>
+        {
+            Assert.Equal("rwxrwsr-t", editor.Symbolic);
+            if (typedInOctal)
+            {
+                editor.Octal = "770";
+            }
+            else
+            {
+                editor.OthersRead = false;
+                editor.OthersExecute = false;
+            }
+
+            return true;
+        };
+
+        await vm.EditPermissionsAsync(Item(vm.RemoteItems, "partage"));
+
+        Assert.Equal(0b011_111_111_000, _remote.ModeOf("/home/alice/partage"));
+        Assert.Equal("drwxrws--T", Item(vm.RemoteItems, "partage").PermissionsText);
+    }
+
+    [Fact]
+    public async Task Confirming_unchanged_permissions_sends_nothing_even_with_special_bits()
+    {
+        _remote.AddDirectory("/home/alice/partage", 0b010_111_111_101);
+        var vm = await ConnectedAsync();
+        _dialogs.OnEditPermissions = _ => true;
+
+        await vm.EditPermissionsAsync(Item(vm.RemoteItems, "partage"));
+
+        Assert.Empty(_remote.Operations);
+    }
+
     // ---- Opérations locales ------------------------------------------------------------------
 
     [Fact]

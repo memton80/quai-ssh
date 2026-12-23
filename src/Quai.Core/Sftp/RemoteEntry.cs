@@ -2,7 +2,7 @@ namespace Quai.Core.Sftp;
 
 /// <summary>Un fichier ou dossier distant.</summary>
 /// <param name="IsDirectory">Vrai pour un dossier, ou un lien symbolique qui pointe vers un dossier.</param>
-/// <param name="Permissions">Bits rwx (<see cref="UnixPermissions"/>).</param>
+/// <param name="Permissions">Bits rwx et bits spéciaux (<see cref="UnixPermissions"/>).</param>
 public sealed record RemoteEntry(
     string Name,
     string FullPath,

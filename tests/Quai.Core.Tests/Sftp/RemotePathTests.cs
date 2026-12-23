@@ -98,6 +98,25 @@ public class UnixPermissionsTests
     }
 
     [Fact]
-    public void Special_bits_are_ignored() =>
+    public void SshNet_receives_the_special_bits_as_a_fourth_digit()
+    {
+        // Sans ce chiffre, SSH.NET comprend « 0 » et efface setuid, setgid et sticky.
+        Assert.Equal(4755, UnixPermissions.ToSshNetMode(0b100_111_101_101));
+        Assert.Equal(2750, UnixPermissions.ToSshNetMode(0b010_111_101_000));
+        Assert.Equal(1777, UnixPermissions.ToSshNetMode(0b001_111_111_111));
+    }
+
+    [Theory]
+    [InlineData(0b100_111_101_101, false, "-rwsr-xr-x")]
+    [InlineData(0b100_110_100_100, false, "-rwSr--r--")]
+    [InlineData(0b010_111_101_101, true, "drwxr-sr-x")]
+    [InlineData(0b010_110_100_100, false, "-rw-r-Sr--")]
+    [InlineData(0b001_111_111_111, true, "drwxrwxrwt")]
+    [InlineData(0b001_111_111_110, true, "drwxrwxrwT")]
+    public void Special_bits_are_shown_like_ls(int mode, bool isDirectory, string expected) =>
+        Assert.Equal(expected, UnixPermissions.ToSymbolic(mode, isDirectory));
+
+    [Fact]
+    public void The_octal_form_covers_rwx_only() =>
         Assert.Equal("755", UnixPermissions.ToOctal(0b100_111_101_101));
 }
