@@ -1,4 +1,5 @@
 using Renci.SshNet;
+using Renci.SshNet.Common;
 using Renci.SshNet.Sftp;
 
 namespace Quai.Core.Sftp;
@@ -9,11 +10,13 @@ internal sealed class SshSftpSession : ISftpSession
     private const int FileBufferSize = 128 * 1024;
 
     private readonly SftpClient _client;
+    private readonly SshFileReplacer _replacer;
     private int _closed;
 
     public SshSftpSession(SftpClient client)
     {
         _client = client;
+        _replacer = new SshFileReplacer(client);
         _client.OperationTimeout = TimeSpan.FromSeconds(60);
         _client.ErrorOccurred += (_, e) => RaiseClosed(e.Exception);
         HomeDirectory = RemotePath.Normalize(_client.WorkingDirectory);
@@ -67,11 +70,19 @@ internal sealed class SshSftpSession : ISftpSession
     public async Task UploadFileAsync(string localPath, string remotePath, IProgress<long>? progress = null, CancellationToken cancellationToken = default)
     {
         await using var input = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.Read, FileBufferSize, useAsync: true);
-        var report = progress is null
-            ? null
-            : new InlineProgress<UploadFileProgressReport>(r => progress.Report((long)r.TotalBytesUploaded));
-        await _client.UploadFileAsync(input, remotePath, canOverride: true, report!, cancellationToken).ConfigureAwait(false);
+        await SendAsync(_client, input, remotePath, overwrite: true, progress, cancellationToken).ConfigureAwait(false);
     }
+
+    public Task CreateFileAsync(Stream content, string remotePath, IProgress<long>? progress = null, CancellationToken cancellationToken = default) =>
+        SendAsync(_client, content, remotePath, overwrite: false, progress, cancellationToken);
+
+    public Task ReplaceFileAsync(
+        Stream content,
+        string remotePath,
+        DateTime lastWriteTimeUtc,
+        IProgress<long>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        _replacer.ReplaceAsync(content, remotePath, lastWriteTimeUtc, progress, cancellationToken);
 
     public async Task DownloadFileAsync(string remotePath, string localPath, IProgress<long>? progress = null, CancellationToken cancellationToken = default)
     {
@@ -128,7 +139,18 @@ internal sealed class SshSftpSession : ISftpSession
         }));
     }
 
-    private static int ReadMode(SftpFileAttributes attributes)
+    /// <summary>Envoie un contenu ; <paramref name="overwrite"/> faux : refusé si la destination existe déjà.</summary>
+    internal static Task SendAsync(
+        ISftpClient client, Stream content, string remotePath, bool overwrite, IProgress<long>? progress, CancellationToken cancellationToken)
+    {
+        var report = progress is null
+            ? null
+            : new InlineProgress<UploadFileProgressReport>(r => progress.Report((long)r.TotalBytesUploaded));
+        return client.UploadFileAsync(content, remotePath, overwrite, report, cancellationToken);
+    }
+
+    /// <summary>Droits rwx et bits spéciaux (<see cref="UnixPermissions"/>).</summary>
+    internal static int ReadMode(SftpFileAttributes attributes)
     {
         var mode = 0;
         mode |= attributes.OwnerCanRead ? UnixPermissions.OwnerRead : 0;
@@ -140,6 +162,9 @@ internal sealed class SshSftpSession : ISftpSession
         mode |= attributes.OthersCanRead ? UnixPermissions.OthersRead : 0;
         mode |= attributes.OthersCanWrite ? UnixPermissions.OthersWrite : 0;
         mode |= attributes.OthersCanExecute ? UnixPermissions.OthersExecute : 0;
+        mode |= attributes.IsUIDBitSet ? UnixPermissions.SetUserId : 0;
+        mode |= attributes.IsGroupIDBitSet ? UnixPermissions.SetGroupId : 0;
+        mode |= attributes.IsStickyBitSet ? UnixPermissions.Sticky : 0;
         return mode;
     }
 
@@ -160,7 +185,7 @@ internal sealed class SshSftpSession : ISftpSession
             }
         }
 
-        throw new Renci.SshNet.Common.SftpPathNotFoundException($"Introuvable : {path}");
+        throw new SftpPathNotFoundException($"Introuvable : {path}");
     }
 
     private async Task<bool> IsDirectoryAsync(string path, CancellationToken cancellationToken)
@@ -170,7 +195,7 @@ internal sealed class SshSftpSession : ISftpSession
             // GetAttributes suit les liens symboliques (stat, pas lstat).
             return (await _client.GetAttributesAsync(path, cancellationToken).ConfigureAwait(false)).IsDirectory;
         }
-        catch (Exception ex) when (ex is Renci.SshNet.Common.SshException)
+        catch (SshException)
         {
             return false;
         }

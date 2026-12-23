@@ -280,6 +280,59 @@ public sealed class SftpBrowserViewModelTests : IDisposable
         Assert.Contains("delete /home/alice/gros.bin", _remote.OperationsAtDispose!);
     }
 
+    private async Task<(SftpSessionsViewModel Sessions, SftpBrowserViewModel Tab)> TransferringTabAsync(params string[] files)
+    {
+        _factory.SftpSessions.Enqueue(() => _remote);
+        _remote.TransferGate = new TaskCompletionSource();
+        var sessions = new SftpSessionsViewModel(_factory, _dialogs, new KeyStrings(), new ImmediateDispatcher());
+        var tab = sessions.Open(_profile);
+        await WaitForAsync(() => tab.IsConnected);
+        await tab.UploadAsync(files.Select(name => LocalFile(name, new string('x', 1000))));
+        await WaitForAsync(() => tab.Transfers[0].TransferredBytes > 0);
+        return (sessions, tab);
+    }
+
+    [Fact]
+    public async Task Closing_a_tab_during_transfers_asks_first_and_refusing_interrupts_nothing()
+    {
+        var (sessions, tab) = await TransferringTabAsync("un.bin", "deux.bin");
+        _dialogs.ConfirmResult = false;
+
+        Assert.False(await sessions.RequestCloseAsync(tab));
+
+        Assert.Equal("Shutdown_Transfers(2)", Assert.Single(_dialogs.Confirmations));
+        Assert.Same(tab, Assert.Single(sessions.Tabs));
+        _remote.TransferGate!.SetResult();
+        await WaitForAsync(() => tab.Transfers.All(t => !t.IsActive));
+        Assert.All(tab.Transfers, t => Assert.Equal(TransferStatus.Completed, t.Status));
+    }
+
+    [Fact]
+    public async Task Closing_a_tab_during_a_transfer_interrupts_it_once_accepted()
+    {
+        var (sessions, tab) = await TransferringTabAsync("gros.bin");
+
+        Assert.True(await sessions.RequestCloseAsync(tab));
+
+        Assert.Equal("Shutdown_OneTransfer", Assert.Single(_dialogs.Confirmations));
+        Assert.Empty(sessions.Tabs);
+        Assert.Equal(TransferStatus.Cancelled, tab.Transfers[0].Status);
+        Assert.False(_remote.Contains("/home/alice/gros.bin"));
+    }
+
+    [Fact]
+    public async Task Closing_a_tab_whose_transfers_are_finished_asks_nothing()
+    {
+        var (sessions, tab) = await TransferringTabAsync("un.bin");
+        _remote.TransferGate!.SetResult();
+        await WaitForAsync(() => tab.Transfers.All(t => !t.IsActive));
+
+        Assert.True(await sessions.RequestCloseAsync(tab));
+
+        Assert.Empty(_dialogs.Confirmations);
+        Assert.Empty(sessions.Tabs);
+    }
+
     [Fact]
     public async Task A_pending_transfer_can_be_cancelled_before_it_starts()
     {
@@ -312,6 +365,248 @@ public sealed class SftpBrowserViewModelTests : IDisposable
         vm.ClearFinishedTransfersCommand.Execute(null);
         Assert.Empty(vm.Transfers);
         Assert.False(vm.HasTransfers);
+    }
+
+    // ---- Remplacement d'un fichier existant : l'ancien reste entier tant que le nouveau n'est pas arrivé -----
+
+    [Fact]
+    public async Task Cancelling_an_upload_keeps_the_server_file_it_was_replacing()
+    {
+        var vm = await ConnectedAsync();
+        _remote.TransferGate = new TaskCompletionSource();
+        await vm.UploadAsync([LocalFile("notes.txt", new string('n', 1000))]);
+        var running = vm.Transfers[0];
+        await WaitForAsync(() => running.TransferredBytes > 0);
+
+        running.Cancel();
+        await WaitForAsync(() => !running.IsActive);
+
+        Assert.Equal(TransferStatus.Cancelled, running.Status);
+        Assert.Equal("bonjour", _remote.ReadText("/home/alice/notes.txt"));
+    }
+
+    [Fact]
+    public async Task A_refused_upload_keeps_the_server_file_it_was_replacing()
+    {
+        var vm = await ConnectedAsync();
+        _remote.NextError = new SftpPermissionDeniedException("Permission denied");
+
+        await vm.UploadAsync([LocalFile("notes.txt", "nouvelle version")]);
+        await WaitForAsync(() => vm.Transfers.All(t => !t.IsActive));
+
+        Assert.Equal("Transfer_Failed(Sftp_PermissionDenied)", vm.Transfers[0].Detail);
+        Assert.Equal("bonjour", _remote.ReadText("/home/alice/notes.txt"));
+    }
+
+    [Fact]
+    public async Task A_local_file_locked_by_another_application_never_costs_the_server_file()
+    {
+        var vm = await ConnectedAsync();
+        var source = LocalFile("notes.txt", "nouvelle version");
+
+        using (new FileStream(source, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await vm.UploadAsync([source]);
+            await WaitForAsync(() => vm.Transfers.All(t => !t.IsActive));
+        }
+
+        Assert.Equal(TransferStatus.Failed, vm.Transfers[0].Status);
+        Assert.Equal("bonjour", _remote.ReadText("/home/alice/notes.txt"));
+        Assert.Empty(_remote.Operations);
+    }
+
+    [Fact]
+    public async Task Cancelling_a_folder_upload_keeps_the_files_already_on_the_server()
+    {
+        var vm = await ConnectedAsync();
+        _remote.TransferGate = new TaskCompletionSource();
+        LocalFile(Path.Combine("docs", "rapport.txt"), new string('r', 1000));
+        await vm.UploadAsync([_local.File("docs")]);
+        var running = vm.Transfers[0];
+        await WaitForAsync(() => running.TransferredBytes > 0);
+
+        running.Cancel();
+        await WaitForAsync(() => !running.IsActive);
+
+        Assert.Equal("contenu du rapport", _remote.ReadText("/home/alice/docs/rapport.txt"));
+    }
+
+    [Fact]
+    public async Task Cancelling_a_download_keeps_the_local_file_it_was_replacing()
+    {
+        var vm = await ConnectedAsync();
+        var local = LocalFile("notes.txt", "version locale");
+        _remote.TransferGate = new TaskCompletionSource();
+        await vm.DownloadAsync([Item(vm.RemoteItems, "notes.txt")]);
+        var running = vm.Transfers[0];
+        await WaitForAsync(() => running.TransferredBytes > 0);
+
+        running.Cancel();
+        await WaitForAsync(() => !running.IsActive);
+
+        Assert.Equal(TransferStatus.Cancelled, running.Status);
+        Assert.Equal("version locale", File.ReadAllText(local));
+        Assert.Equal([local], Directory.GetFiles(_local.Path));
+    }
+
+    [Fact]
+    public async Task A_refused_download_keeps_the_local_file_it_was_replacing()
+    {
+        var vm = await ConnectedAsync();
+        var local = LocalFile("notes.txt", "version locale");
+        _remote.NextError = new SftpPermissionDeniedException("Permission denied");
+
+        await vm.DownloadAsync([Item(vm.RemoteItems, "notes.txt")]);
+        await WaitForAsync(() => vm.Transfers.All(t => !t.IsActive));
+
+        Assert.Equal(TransferStatus.Failed, vm.Transfers[0].Status);
+        Assert.Equal("version locale", File.ReadAllText(local));
+        Assert.Equal([local], Directory.GetFiles(_local.Path));
+    }
+
+    [Fact]
+    public async Task Downloading_over_a_local_file_in_use_fails_without_transferring_anything()
+    {
+        var vm = await ConnectedAsync();
+        var local = LocalFile("notes.txt", "version locale");
+
+        using (new FileStream(local, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await vm.DownloadAsync([Item(vm.RemoteItems, "notes.txt")]);
+            await WaitForAsync(() => vm.Transfers.All(t => !t.IsActive));
+        }
+
+        Assert.Equal(TransferStatus.Failed, vm.Transfers[0].Status);
+        Assert.Empty(_remote.Operations);
+        Assert.Equal("version locale", File.ReadAllText(local));
+    }
+
+    // ---- Jamais de remplacement sans question, même si la liste à l'écran date -----------------------------
+
+    [Fact]
+    public async Task A_file_that_arrived_on_the_server_since_the_listing_is_not_replaced_without_asking()
+    {
+        var vm = await ConnectedAsync();
+        _remote.AddFile("/home/alice/rapport.txt", "version du collègue");
+        _dialogs.ConfirmResult = false;
+
+        await vm.UploadAsync([LocalFile("rapport.txt", "ma version")]);
+
+        Assert.Equal("Sftp_OverwriteOne(rapport.txt)", Assert.Single(_dialogs.Confirmations));
+        Assert.Empty(vm.Transfers);
+        Assert.Equal("version du collègue", _remote.ReadText("/home/alice/rapport.txt"));
+        Assert.Contains("rapport.txt", Names(vm.RemoteItems));
+    }
+
+    [Fact]
+    public async Task A_file_saved_locally_since_the_listing_is_not_replaced_without_asking()
+    {
+        var vm = await ConnectedAsync();
+        var local = LocalFile("notes.txt", "enregistré à l'instant");
+        _dialogs.ConfirmResult = false;
+
+        await vm.DownloadAsync([Item(vm.RemoteItems, "notes.txt")]);
+
+        Assert.Equal("Sftp_OverwriteOne(notes.txt)", Assert.Single(_dialogs.Confirmations));
+        Assert.Empty(vm.Transfers);
+        Assert.Equal("enregistré à l'instant", File.ReadAllText(local));
+    }
+
+    [Fact]
+    public async Task A_file_that_arrives_on_the_server_while_the_transfer_waits_is_kept()
+    {
+        var vm = await ConnectedAsync();
+        _remote.TransferGate = new TaskCompletionSource();
+        await vm.UploadAsync([LocalFile("un.bin"), LocalFile("deux.bin", "ma version")]);
+        _remote.AddFile("/home/alice/deux.bin", "version du collègue");
+
+        _remote.TransferGate.SetResult();
+        await WaitForAsync(() => vm.Transfers.All(t => !t.IsActive));
+
+        Assert.Equal(TransferStatus.Completed, vm.Transfers[0].Status);
+        Assert.Equal(TransferStatus.Failed, vm.Transfers[1].Status);
+        Assert.Equal("Transfer_Failed(Sftp_DestinationAppeared(deux.bin))", vm.Transfers[1].Detail);
+        Assert.Equal("version du collègue", _remote.ReadText("/home/alice/deux.bin"));
+    }
+
+    [Theory]
+    [InlineData("version du collègue")]
+    [InlineData("")]
+    public async Task A_file_created_at_the_very_last_moment_is_neither_replaced_nor_removed(string theirs)
+    {
+        var vm = await ConnectedAsync();
+        _remote.BeforeNextCreate = () => _remote.AddFile("/home/alice/rapport.txt", theirs);
+
+        await vm.UploadAsync([LocalFile("rapport.txt", "ma version")]);
+        await WaitForAsync(() => vm.Transfers.All(t => !t.IsActive));
+
+        Assert.Equal("Transfer_Failed(Sftp_DestinationAppeared(rapport.txt))", vm.Transfers[0].Detail);
+        Assert.Equal(theirs, _remote.ReadText("/home/alice/rapport.txt"));
+    }
+
+    [Fact]
+    public async Task A_file_saved_locally_while_the_download_waits_is_kept()
+    {
+        var vm = await ConnectedAsync();
+        _remote.TransferGate = new TaskCompletionSource();
+        await vm.DownloadAsync([Item(vm.RemoteItems, "docs"), Item(vm.RemoteItems, "notes.txt")]);
+        var local = LocalFile("notes.txt", "enregistré à l'instant");
+
+        _remote.TransferGate.SetResult();
+        await WaitForAsync(() => vm.Transfers.All(t => !t.IsActive));
+
+        Assert.Equal("Transfer_Failed(Sftp_DestinationAppeared(notes.txt))", vm.Transfers[1].Detail);
+        Assert.Equal("enregistré à l'instant", File.ReadAllText(local));
+    }
+
+    [Fact]
+    public async Task A_server_that_ignores_case_asks_before_replacing_a_differently_cased_name()
+    {
+        var windows = new FakeSftpSession(ignoreCase: true);
+        windows.AddFile("/home/alice/README.md", "ancienne version");
+        _factory.SftpSessions.Enqueue(() => windows);
+        var vm = Create();
+        await vm.ConnectAsync();
+
+        await vm.UploadAsync([LocalFile("Readme.md", "nouvelle version"), LocalFile("autre.md")]);
+        await WaitForAsync(() => vm.Transfers.All(t => !t.IsActive));
+
+        Assert.Equal("Sftp_OverwriteOne(Readme.md)", Assert.Single(_dialogs.Confirmations));
+        Assert.All(vm.Transfers, t => Assert.Equal(TransferStatus.Completed, t.Status));
+        Assert.Equal("nouvelle version", windows.ReadText("/home/alice/README.md"));
+    }
+
+    [Fact]
+    public async Task Sending_a_file_again_while_it_is_still_queued_asks_first()
+    {
+        var vm = await ConnectedAsync();
+        _remote.TransferGate = new TaskCompletionSource();
+        var first = LocalFile("un.bin");
+        var second = LocalFile("deux.bin", "v1");
+        await vm.UploadAsync([first, second]);
+        Assert.Empty(_dialogs.Confirmations);
+
+        await vm.UploadAsync([second]);
+        _remote.TransferGate.SetResult();
+        await WaitForAsync(() => vm.Transfers.All(t => !t.IsActive));
+
+        Assert.Equal("Sftp_OverwriteOne(deux.bin)", Assert.Single(_dialogs.Confirmations));
+        Assert.All(vm.Transfers, t => Assert.Equal(TransferStatus.Completed, t.Status));
+    }
+
+    [Fact]
+    public async Task Accepting_to_replace_a_folder_covers_a_file_that_arrives_in_it_during_the_upload()
+    {
+        var vm = await ConnectedAsync();
+        LocalFile(Path.Combine("docs", "nouveau.txt"), "ma version");
+        _remote.BeforeNextCreate = () => _remote.AddFile("/home/alice/docs/nouveau.txt", "version du collègue");
+
+        await vm.UploadAsync([_local.File("docs")]);
+        await WaitForAsync(() => vm.Transfers.All(t => !t.IsActive));
+
+        Assert.Equal("Sftp_OverwriteOne(docs)", Assert.Single(_dialogs.Confirmations));
+        Assert.Equal(TransferStatus.Completed, vm.Transfers[0].Status);
+        Assert.Equal("ma version", _remote.ReadText("/home/alice/docs/nouveau.txt"));
     }
 
     // ---- Opérations distantes ----------------------------------------------------------------
@@ -447,6 +742,48 @@ public sealed class SftpBrowserViewModelTests : IDisposable
 
         Assert.Equal(["chmod 740 /home/alice/notes.txt"], _remote.Operations);
         Assert.Equal("-rwxr-----", Item(vm.RemoteItems, "notes.txt").PermissionsText);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Changing_the_permissions_keeps_setuid_setgid_and_sticky(bool typedInOctal)
+    {
+        // Dossier partagé : setgid (les nouveaux fichiers gardent le groupe) et sticky (chacun ne supprime que les siens).
+        _remote.AddDirectory("/home/alice/partage", 0b011_111_111_101);
+        var vm = await ConnectedAsync();
+        _dialogs.OnEditPermissions = editor =>
+        {
+            Assert.Equal("rwxrwsr-t", editor.Symbolic);
+            if (typedInOctal)
+            {
+                editor.Octal = "770";
+            }
+            else
+            {
+                editor.OthersRead = false;
+                editor.OthersExecute = false;
+            }
+
+            return true;
+        };
+
+        await vm.EditPermissionsAsync(Item(vm.RemoteItems, "partage"));
+
+        Assert.Equal(0b011_111_111_000, _remote.ModeOf("/home/alice/partage"));
+        Assert.Equal("drwxrws--T", Item(vm.RemoteItems, "partage").PermissionsText);
+    }
+
+    [Fact]
+    public async Task Confirming_unchanged_permissions_sends_nothing_even_with_special_bits()
+    {
+        _remote.AddDirectory("/home/alice/partage", 0b010_111_111_101);
+        var vm = await ConnectedAsync();
+        _dialogs.OnEditPermissions = _ => true;
+
+        await vm.EditPermissionsAsync(Item(vm.RemoteItems, "partage"));
+
+        Assert.Empty(_remote.Operations);
     }
 
     // ---- Opérations locales ------------------------------------------------------------------

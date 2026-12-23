@@ -600,6 +600,9 @@
   <data name="Sftp_PathNotFound" xml:space="preserve">
     <value>chemin introuvable.</value>
   </data>
+  <data name="Sftp_DestinationAppeared" xml:space="preserve">
+    <value>« {0} » est arrivé entre-temps dans la destination, il n'a pas été remplacé. Relancez le transfert pour choisir.</value>
+  </data>
   <data name="Sftp_DeleteRemoteTitle" xml:space="preserve">
     <value>Supprimer sur le serveur ?</value>
   </data>
@@ -1043,6 +1046,9 @@
   </data>
   <data name="Sftp_StopEditsConfirm" xml:space="preserve">
     <value>Arrêter quand même</value>
+  </data>
+  <data name="Sftp_CloseWithTransfersTitle" xml:space="preserve">
+    <value>Fermer cet explorateur ?</value>
   </data>
   <data name="Sftp_CloseWithEditsConfirm" xml:space="preserve">
     <value>Fermer quand même</value>

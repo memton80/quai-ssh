@@ -23,7 +23,11 @@ public sealed class RemoteEditTests : IDisposable
         _remote.AddFile("/home/alice/deploy.sh", "#!/bin/sh", mode: 0b111_101_101);
     }
 
-    public void Dispose() => _temp.Dispose();
+    public void Dispose()
+    {
+        _files.Dispose();
+        _temp.Dispose();
+    }
 
     private async Task<SftpBrowserViewModel> ConnectedAsync(FakeSftpSession? remote = null)
     {
@@ -34,6 +38,16 @@ public sealed class RemoteEditTests : IDisposable
         await vm.ConnectAsync();
         Assert.True(vm.IsConnected);
         return vm;
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Condition non atteinte dans le délai.");
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
     }
 
     private static FileItemViewModel Item(SftpBrowserViewModel vm, string name) => vm.RemoteItems.Single(i => i.Name == name);
@@ -307,6 +321,28 @@ public sealed class RemoteEditTests : IDisposable
     }
 
     [Fact]
+    public async Task Closing_a_tab_while_a_modified_file_is_being_sent_waits_for_it_without_asking()
+    {
+        _factory.SftpSessions.Enqueue(() => _remote);
+        var sessions = new SftpSessionsViewModel(_factory, _dialogs, new KeyStrings(), new ImmediateDispatcher(), launcher: _launcher, editFiles: _files);
+        var vm = sessions.Open(_profile);
+        await vm.EditRemoteAsync(Item(vm, "nginx.conf"));
+        var edit = Assert.Single(vm.Edits);
+        File.WriteAllText(edit.LocalPath, "worker_processes 9;");
+        _remote.TransferGate = new TaskCompletionSource();
+        var sending = vm.UploadEditAsync(edit);
+        await WaitForAsync(() => vm.Transfers.Any(t => t.IsActive));
+
+        var closing = sessions.RequestCloseAsync(vm);
+        _remote.TransferGate.SetResult();
+        await sending;
+
+        Assert.True(await closing);
+        Assert.Empty(_dialogs.Confirmations);
+        Assert.Equal("worker_processes 9;", _remote.ReadText("/home/alice/nginx.conf"));
+    }
+
+    [Fact]
     public async Task An_application_that_does_not_start_is_reported()
     {
         _launcher.Succeeds = false;
@@ -350,8 +386,10 @@ public sealed class RemoteEditTests : IDisposable
     [Fact]
     public void Leftover_copies_are_cleaned_at_startup()
     {
-        var old = _files.NewLocalPath("ancien.txt");
-        File.WriteAllText(old, "reste");
+        using (var previous = new RemoteEditFiles(_files.Root))
+        {
+            File.WriteAllText(previous.NewLocalPath("ancien.txt"), "reste");
+        }
 
         _ = new SftpSessionsViewModel(_factory, _dialogs, new KeyStrings(), new ImmediateDispatcher(), editFiles: _files);
 

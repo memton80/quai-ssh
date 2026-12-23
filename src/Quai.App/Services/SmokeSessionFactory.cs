@@ -112,9 +112,17 @@ internal sealed class SmokeSessionFactory : ISshSessionFactory, ISerialSessionFa
                 ? new RemoteFileStamp(entry.Size, entry.LastWriteTime.ToUniversalTime())
                 : new RemoteFileStamp(0, Stamp.ToUniversalTime()));
 
-        public async Task UploadFileAsync(string localPath, string remotePath, IProgress<long>? progress = null, CancellationToken cancellationToken = default)
+        public Task CreateFileAsync(Stream content, string remotePath, IProgress<long>? progress = null, CancellationToken cancellationToken = default) =>
+            ReceiveAsync(content.Length, remotePath, progress, cancellationToken);
+
+        public Task ReplaceFileAsync(Stream content, string remotePath, DateTime lastWriteTimeUtc, IProgress<long>? progress = null, CancellationToken cancellationToken = default) =>
+            ReceiveAsync(content.Length, remotePath, progress, cancellationToken);
+
+        public Task UploadFileAsync(string localPath, string remotePath, IProgress<long>? progress = null, CancellationToken cancellationToken = default) =>
+            ReceiveAsync(new FileInfo(localPath).Length, remotePath, progress, cancellationToken);
+
+        private async Task ReceiveAsync(long size, string remotePath, IProgress<long>? progress, CancellationToken cancellationToken)
         {
-            var size = new FileInfo(localPath).Length;
             for (var step = 1; step <= 4; step++)
             {
                 await Task.Delay(150, cancellationToken);

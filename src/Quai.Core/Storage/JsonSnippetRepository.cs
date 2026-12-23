@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Quai.Core.Models;
@@ -10,6 +9,9 @@ public interface ISnippetRepository
 {
     /// <summary>Déclenché après chaque ajout, modification ou suppression.</summary>
     event EventHandler? Changed;
+
+    /// <summary>Change à chaque modification, y compris enregistrée par une autre fenêtre de Quai.</summary>
+    int Revision { get; }
 
     /// <summary>Copie de tous les snippets, triés par nom.</summary>
     IReadOnlyList<Snippet> GetAll();
@@ -23,10 +25,8 @@ public interface ISnippetRepository
 /// <summary>Snippets persistés dans <c>snippets.json</c> (même format et mêmes garde-fous que le carnet).</summary>
 public sealed class JsonSnippetRepository : ISnippetRepository
 {
-    private readonly string _path;
-    private readonly ILogger _logger;
+    private readonly SharedJsonFile<SnippetDocument> _file;
     private readonly Lock _gate = new();
-    private List<Snippet>? _items;
 
     public JsonSnippetRepository(AppPaths paths, ILogger<JsonSnippetRepository>? logger = null)
         : this(paths.SnippetsFile, logger)
@@ -35,11 +35,22 @@ public sealed class JsonSnippetRepository : ISnippetRepository
 
     public JsonSnippetRepository(string path, ILogger<JsonSnippetRepository>? logger = null)
     {
-        _path = path;
-        _logger = logger ?? NullLogger<JsonSnippetRepository>.Instance;
+        _file = new SharedJsonFile<SnippetDocument>(path, QuaiJsonContext.Default.SnippetDocument, logger ?? NullLogger<JsonSnippetRepository>.Instance);
     }
 
     public event EventHandler? Changed;
+
+    public int Revision
+    {
+        get
+        {
+            lock (_gate)
+            {
+                _file.Read();
+                return _file.Revision;
+            }
+        }
+    }
 
     public IReadOnlyList<Snippet> GetAll()
     {
@@ -94,29 +105,13 @@ public sealed class JsonSnippetRepository : ISnippetRepository
         return true;
     }
 
+    /// <summary>Contenu à jour, y compris ce qu'une autre fenêtre de Quai vient d'enregistrer.</summary>
     private List<Snippet> Load()
     {
-        if (_items is not null)
-        {
-            return _items;
-        }
-
-        try
-        {
-            var document = JsonFile.Read(_path, QuaiJsonContext.Default.SnippetDocument);
-            _items = document?.Snippets ?? [];
-            _items.RemoveAll(s => s is null);
-        }
-        catch (Exception ex) when (ex is JsonException or NotSupportedException)
-        {
-            var backup = JsonFile.Quarantine(_path);
-            _logger.LogWarning(ex, "Snippets illisibles, mis de côté dans {Backup}", backup);
-            _items = [];
-        }
-
-        return _items;
+        var items = _file.Read().Snippets ?? [];
+        items.RemoveAll(s => s is null);
+        return items;
     }
 
-    private void Persist(List<Snippet> items) =>
-        JsonFile.Write(_path, new SnippetDocument { Snippets = items }, QuaiJsonContext.Default.SnippetDocument);
+    private void Persist(List<Snippet> items) => _file.Write(new SnippetDocument { Snippets = items });
 }

@@ -2,9 +2,15 @@ using System.Globalization;
 
 namespace Quai.Core.Sftp;
 
-/// <summary>Droits POSIX (lecture / écriture / exécution pour propriétaire, groupe, autres).</summary>
+/// <summary>
+/// Droits POSIX : lecture / écriture / exécution pour propriétaire, groupe et autres, plus les bits spéciaux
+/// (setuid, setgid, sticky), affichés et conservés mais jamais modifiés par Quai.
+/// </summary>
 public static class UnixPermissions
 {
+    public const int SetUserId = 0x800;
+    public const int SetGroupId = 0x400;
+    public const int Sticky = 0x200;
     public const int OwnerRead = 0x100;
     public const int OwnerWrite = 0x080;
     public const int OwnerExecute = 0x040;
@@ -15,10 +21,16 @@ public static class UnixPermissions
     public const int OthersWrite = 0x002;
     public const int OthersExecute = 0x001;
 
-    /// <summary>Les neuf bits rwx (les bits spéciaux setuid / setgid / sticky sont ignorés).</summary>
+    /// <summary>Les neuf bits rwx, les seuls que l'éditeur de droits modifie.</summary>
     public const int Mask = 0x1FF;
 
-    /// <summary>« rwxr-xr-x », précédé de « d » (dossier), « l » (lien) ou « - ».</summary>
+    /// <summary>Les trois bits spéciaux.</summary>
+    public const int SpecialMask = SetUserId | SetGroupId | Sticky;
+
+    /// <summary>
+    /// « rwxr-xr-x », précédé de « d » (dossier), « l » (lien) ou « - ». Bits spéciaux à la place du x, comme
+    /// <c>ls -l</c> : « s » (setuid, setgid) ou « t » (sticky), en majuscule si le droit d'exécution manque.
+    /// </summary>
     public static string ToSymbolic(int mode, bool isDirectory = false, bool isLink = false)
     {
         Span<char> text = stackalloc char[10];
@@ -29,10 +41,13 @@ public static class UnixPermissions
             text[i + 1] = (mode & (OwnerRead >> i)) != 0 ? Letters[i] : '-';
         }
 
+        MarkSpecial(text, 3, (mode & SetUserId) != 0, 's');
+        MarkSpecial(text, 6, (mode & SetGroupId) != 0, 's');
+        MarkSpecial(text, 9, (mode & Sticky) != 0, 't');
         return new string(text);
     }
 
-    /// <summary>Notation octale sur trois chiffres : « 755 ».</summary>
+    /// <summary>Notation octale de rwx sur trois chiffres : « 755 » (sans les bits spéciaux).</summary>
     public static string ToOctal(int mode) =>
         Convert.ToString(mode & Mask, 8).PadLeft(3, '0');
 
@@ -60,7 +75,18 @@ public static class UnixPermissions
         return true;
     }
 
-    /// <summary>Valeur attendue par SSH.NET : les chiffres octaux lus comme un nombre décimal (0o755 → 755).</summary>
+    /// <summary>
+    /// Valeur attendue par SSH.NET : les chiffres octaux lus comme un nombre décimal (0o755 → 755, 0o2755 → 2755).
+    /// Bits spéciaux compris : SSH.NET prend un premier chiffre absent pour un zéro et les effacerait.
+    /// </summary>
     public static short ToSshNetMode(int mode) =>
-        short.Parse(ToOctal(mode), CultureInfo.InvariantCulture);
+        short.Parse(Convert.ToString(mode & (Mask | SpecialMask), 8), CultureInfo.InvariantCulture);
+
+    private static void MarkSpecial(Span<char> text, int position, bool isSet, char letter)
+    {
+        if (isSet)
+        {
+            text[position] = text[position] == 'x' ? letter : char.ToUpperInvariant(letter);
+        }
+    }
 }

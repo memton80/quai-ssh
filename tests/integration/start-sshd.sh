@@ -19,6 +19,11 @@ if ! id "$USER_NAME" >/dev/null 2>&1; then
 fi
 echo "$USER_NAME:$PASSWORD" | $SUDO chpasswd
 
+# Second groupe : un fichier remplacé doit garder le sien.
+SHARED_GROUP="quaipartage"
+$SUDO groupadd -f "$SHARED_GROUP"
+$SUDO usermod -aG "$SHARED_GROUP" "$USER_NAME"
+
 mkdir -p "$WORK"
 chmod 755 "$WORK"
 
@@ -38,7 +43,22 @@ cat "$WORK/client_plain.pub" "$WORK/client_encrypted.pub" "$WORK/client_rsa.pub"
 $SUDO chown "$USER_NAME:$USER_NAME" "$HOME_DIR/.ssh/authorized_keys"
 $SUDO chmod 600 "$HOME_DIR/.ssh/authorized_keys"
 
-write_config() { # $1 = fichier, $2 = port, $3 = clé d'hôte
+# Fichiers que le compte de test peut modifier sans pouvoir les remplacer par un équivalent : il ne peut pas en reprendre le
+# propriétaire (le premier) ou le groupe (le second), et le troisième est monté seul, comme « docker run -v site.conf:… ».
+# Le premier est ouvert à tous plutôt qu'à un groupe : une ACL par défaut sur /home (machines du CI) peut retirer l'écriture
+# au groupe sans que « 664 » le montre.
+RIGHTS_DIR="$HOME_DIR/droits"
+$SUDO install -d -m 755 -o "$USER_NAME" -g "$USER_NAME" "$RIGHTS_DIR"
+MOUNTED_FILE="$RIGHTS_DIR/monte.conf"
+echo ancien | $SUDO tee "$RIGHTS_DIR/autre-proprietaire.conf" "$RIGHTS_DIR/autre-groupe.conf" "$MOUNTED_FILE" >/dev/null
+$SUDO chown root:root "$RIGHTS_DIR/autre-proprietaire.conf"
+$SUDO chmod 666 "$RIGHTS_DIR/autre-proprietaire.conf"
+$SUDO chown "$USER_NAME:root" "$RIGHTS_DIR/autre-groupe.conf"
+$SUDO chmod 640 "$RIGHTS_DIR/autre-groupe.conf"
+$SUDO chown "$USER_NAME:$USER_NAME" "$MOUNTED_FILE"
+$SUDO chmod 644 "$MOUNTED_FILE"
+
+write_config() { # $1 = fichier, $2 = port, $3 = clé d'hôte, $4 = requêtes SFTP refusées (aucune par défaut)
   cat > "$1" <<CONF
 Port $2
 ListenAddress 127.0.0.1
@@ -52,7 +72,7 @@ PermitRootLogin no
 AllowUsers $USER_NAME
 MaxStartups 100:30:200
 MaxAuthTries 10
-Subsystem sftp internal-sftp
+Subsystem sftp internal-sftp${4:+ -P $4}
 LogLevel ERROR
 CONF
   # OpenSSH >= 9.8 pénalise les adresses qui échouent à s'authentifier ; les tests provoquent
@@ -62,21 +82,43 @@ CONF
   fi
 }
 
-# Deux serveurs : le second présente une autre clé d'hôte (même machine, autre port).
+# Plusieurs serveurs sur la même machine :
+# - un qui présente une autre clé d'hôte ;
+# - un sans l'extension SFTP « posix-rename » (renommage qui remplace d'un coup), comme bien des serveurs autres qu'OpenSSH ;
+# - un qui refuse tout renommage (serveur de dépôt verrouillé) ;
+# - un qui ouvre les fichiers mais refuse ce qu'on y écrit (quota atteint, taille limitée).
 ALT_PORT=$((PORT + 1))
+BASIC_PORT=$((PORT + 2))
+NO_RENAME_PORT=$((PORT + 3))
+NO_WRITE_PORT=$((PORT + 4))
 $SUDO mkdir -p /run/sshd
 write_config "$WORK/sshd_config" "$PORT" "$WORK/host_ed25519"
 write_config "$WORK/sshd_config_alt" "$ALT_PORT" "$WORK/host_ed25519_alt"
+write_config "$WORK/sshd_config_basic" "$BASIC_PORT" "$WORK/host_ed25519" posix-rename
+write_config "$WORK/sshd_config_no_rename" "$NO_RENAME_PORT" "$WORK/host_ed25519" posix-rename,rename
+write_config "$WORK/sshd_config_no_write" "$NO_WRITE_PORT" "$WORK/host_ed25519" write
 ssh -V 2>&1 | sed 's/^/Serveur de test : /' >&2
-$SUDO "$SSHD" -f "$WORK/sshd_config"
+# Le montage n'existe que pour ce serveur (espace de noms à part) et disparaît avec lui.
+if ! $SUDO unshare --mount sh -c 'mount --bind "$1" "$1" && exec "$2" -f "$3"' sh "$MOUNTED_FILE" "$SSHD" "$WORK/sshd_config"; then
+  # Conteneur sans le droit de monter : le test de ce fichier est ignoré, les autres tournent.
+  $SUDO rm "$MOUNTED_FILE"
+  $SUDO "$SSHD" -f "$WORK/sshd_config"
+fi
 $SUDO "$SSHD" -f "$WORK/sshd_config_alt"
+$SUDO "$SSHD" -f "$WORK/sshd_config_basic"
+$SUDO "$SSHD" -f "$WORK/sshd_config_no_rename"
+$SUDO "$SSHD" -f "$WORK/sshd_config_no_write"
 
 OUT="${1:-/dev/stdout}"
 {
   echo "QUAI_TEST_SSH_HOST=127.0.0.1"
   echo "QUAI_TEST_SSH_PORT=$PORT"
   echo "QUAI_TEST_SSH_ALT_PORT=$ALT_PORT"
+  echo "QUAI_TEST_SSH_BASIC_PORT=$BASIC_PORT"
+  echo "QUAI_TEST_SSH_NO_RENAME_PORT=$NO_RENAME_PORT"
+  echo "QUAI_TEST_SSH_NO_WRITE_PORT=$NO_WRITE_PORT"
   echo "QUAI_TEST_SSH_USER=$USER_NAME"
+  echo "QUAI_TEST_SSH_GROUP=$SHARED_GROUP"
   echo "QUAI_TEST_SSH_PASSWORD=$PASSWORD"
   echo "QUAI_TEST_SSH_KEY=$WORK/client_plain"
   echo "QUAI_TEST_SSH_KEY_RSA=$WORK/client_rsa"

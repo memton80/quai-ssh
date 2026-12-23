@@ -28,13 +28,15 @@ public sealed partial class TransferItemViewModel : ObservableObject
     /// Faux pour le renvoi d'un fichier modifié : interrompu, il laisserait sur le serveur un fichier tronqué à la
     /// place de l'original.
     /// </param>
+    /// <param name="overwrite">L'utilisateur a accepté que cet élément remplace celui de la destination.</param>
     public TransferItemViewModel(
         TransferDirection direction,
         string name,
         string source,
         string destinationDirectory,
         RemoteEntry? remote = null,
-        bool cancellable = true)
+        bool cancellable = true,
+        bool overwrite = false)
     {
         Direction = direction;
         Name = name;
@@ -42,12 +44,16 @@ public sealed partial class TransferItemViewModel : ObservableObject
         DestinationDirectory = destinationDirectory;
         Remote = remote;
         IsCancellable = cancellable;
+        Overwrite = overwrite;
         Status = TransferStatus.Pending;
         Detail = string.Empty;
         CancelCommand = new RelayCommand(Cancel, () => IsActive && IsCancellable);
     }
 
     public bool IsCancellable { get; }
+
+    /// <summary>Remplacement accepté ; faux : un fichier arrivé entre-temps dans la destination est laissé tel quel.</summary>
+    public bool Overwrite { get; }
 
     public TransferDirection Direction { get; }
 

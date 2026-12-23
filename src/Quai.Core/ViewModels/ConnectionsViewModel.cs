@@ -23,6 +23,7 @@ public sealed partial class ConnectionsViewModel : ObservableObject
     private readonly ISerialPortCatalog? _serialPorts;
     private readonly ILogger _logger;
     private bool _reloading;
+    private int _revision;
 
     public ConnectionsViewModel(
         IConnectionRepository repository,
@@ -76,6 +77,7 @@ public sealed partial class ConnectionsViewModel : ObservableObject
     /// <summary>Recharge filtres et liste depuis le stockage.</summary>
     public void Reload()
     {
+        _revision = _repository.Revision;
         var all = _repository.GetAll();
         var previous = SelectedFilter;
 
@@ -134,6 +136,18 @@ public sealed partial class ConnectionsViewModel : ObservableObject
         }
 
         ApplyFilter(all);
+    }
+
+    /// <summary>
+    /// Retour dans cette fenêtre : recharge la liste si une autre fenêtre de Quai l'a modifiée. Sans changement, elle n'est pas
+    /// touchée (sélection et position gardées).
+    /// </summary>
+    public void Refresh()
+    {
+        if (_repository.Revision != _revision)
+        {
+            Reload();
+        }
     }
 
     /// <summary>Dossiers déjà utilisés (suggestions de la fiche de connexion).</summary>

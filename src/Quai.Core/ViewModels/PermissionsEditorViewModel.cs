@@ -3,7 +3,10 @@ using Quai.Core.Sftp;
 
 namespace Quai.Core.ViewModels;
 
-/// <summary>Éditeur de droits POSIX : neuf cases à cocher synchronisées avec la notation octale.</summary>
+/// <summary>
+/// Éditeur de droits POSIX : neuf cases à cocher synchronisées avec la notation octale. Les bits spéciaux du fichier
+/// (setuid, setgid, sticky) sont affichés dans <see cref="Symbolic"/> et conservés.
+/// </summary>
 public sealed partial class PermissionsEditorViewModel : ObservableObject
 {
     private bool _updating;
@@ -12,12 +15,12 @@ public sealed partial class PermissionsEditorViewModel : ObservableObject
     {
         Name = name;
         Octal = string.Empty;
-        Mode = mode & UnixPermissions.Mask;
+        Mode = mode & (UnixPermissions.Mask | UnixPermissions.SpecialMask);
     }
 
     public string Name { get; }
 
-    /// <summary>Les neuf bits rwx.</summary>
+    /// <summary>Droits à appliquer : les neuf bits rwx, plus les bits spéciaux d'origine.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(OwnerRead), nameof(OwnerWrite), nameof(OwnerExecute))]
     [NotifyPropertyChangedFor(nameof(GroupRead), nameof(GroupWrite), nameof(GroupExecute))]
@@ -66,8 +69,9 @@ public sealed partial class PermissionsEditorViewModel : ObservableObject
     {
         if (!_updating && UnixPermissions.TryParseOctal(value, out var mode))
         {
+            // La saisie porte sur rwx : les bits spéciaux du fichier restent en place.
             _updating = true;
-            Mode = mode;
+            Mode = (Mode & UnixPermissions.SpecialMask) | mode;
             _updating = false;
         }
     }

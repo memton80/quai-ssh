@@ -48,6 +48,7 @@ public sealed partial class SnippetsViewModel : ObservableObject
     private readonly IDialogService _dialogs;
     private readonly IStrings _strings;
     private readonly IShellNavigator? _navigator;
+    private (int Snippets, int Connections) _revision;
 
     public SnippetsViewModel(
         ISnippetRepository snippets,
@@ -82,6 +83,7 @@ public sealed partial class SnippetsViewModel : ObservableObject
 
     public void Reload()
     {
+        _revision = (_snippets.Revision, _connections.Revision);
         var names = _connections.GetAll().ToDictionary(c => c.Id, c => c.DisplayName);
         var all = _snippets.GetAll();
         var words = (SearchText ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -105,6 +107,18 @@ public sealed partial class SnippetsViewModel : ObservableObject
 
         IsEmpty = all.Count == 0;
         HasNoResults = all.Count > 0 && Items.Count == 0;
+    }
+
+    /// <summary>
+    /// Retour dans cette fenêtre : recharge la liste si une autre fenêtre de Quai l'a modifiée. Sans changement, elle n'est pas
+    /// touchée (sélection et position gardées).
+    /// </summary>
+    public void Refresh()
+    {
+        if ((_snippets.Revision, _connections.Revision) != _revision)
+        {
+            Reload();
+        }
     }
 
     [RelayCommand]

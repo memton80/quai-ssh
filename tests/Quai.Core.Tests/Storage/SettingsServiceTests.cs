@@ -1,3 +1,4 @@
+using Quai.Core.Local;
 using Quai.Core.Models;
 using Quai.Core.Storage;
 using Quai.Core.Tests.Support;
@@ -50,6 +51,19 @@ public class SettingsServiceTests
     }
 
     [Fact]
+    public void Choosing_the_current_value_again_is_not_announced()
+    {
+        using var temp = new TempDirectory();
+        var service = new JsonSettingsService(temp.File("settings.json"));
+        var notifications = 0;
+        service.Changed += (_, _) => notifications++;
+
+        service.Update(s => s.Theme = AppTheme.System);
+
+        Assert.Equal(0, notifications);
+    }
+
+    [Fact]
     public void Updates_are_persisted_and_announced_once()
     {
         using var temp = new TempDirectory();
@@ -72,6 +86,64 @@ public class SettingsServiceTests
         Assert.Equal("Consolas", reloaded.TerminalFontFamily);
         Assert.Equal(18, reloaded.TerminalFontSize);
         Assert.Contains("\"theme\": \"dark\"", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void The_local_shell_chosen_on_the_settings_page_is_saved()
+    {
+        using var temp = new TempDirectory();
+        var paths = new AppPaths(temp.Path);
+        var shells = new TwoShells();
+        var page = new SettingsViewModel(new JsonSettingsService(paths), paths, shells);
+        Assert.Equal(0, page.LocalShellIndex);
+
+        page.LocalShellIndex = 1;
+
+        // Au lancement suivant : le réglage est relu, et le bouton « Terminal local » ouvre ce shell.
+        var reloaded = new JsonSettingsService(paths);
+        Assert.Equal("cmd", reloaded.Current.LocalShell);
+        Assert.Equal(1, new SettingsViewModel(reloaded, paths, shells).LocalShellIndex);
+        var terminals = new TerminalsViewModel(new FakeSessionFactory(), new KeyStrings(), new ImmediateDispatcher(), settings: reloaded, shells: shells);
+        Assert.Equal("Invite de commandes", terminals.OpenLocal()!.Title);
+    }
+
+    /// <summary>Un réglage oublié dans la comparaison « rien n'a changé » ne serait jamais enregistré : tous sont passés en revue.</summary>
+    [Theory]
+    [MemberData(nameof(EverySetting))]
+    public void Every_setting_changed_alone_is_saved_and_announced(string name)
+    {
+        using var temp = new TempDirectory();
+        var path = temp.File("settings.json");
+        var service = new JsonSettingsService(path);
+        var notifications = 0;
+        service.Changed += (_, _) => notifications++;
+        var property = typeof(AppSettings).GetProperty(name)!;
+        object changed = property.GetValue(new AppSettings()) switch
+        {
+            bool value => !value,
+            int value => value + 1,
+            string value => value + "x",
+            AppTheme.System => AppTheme.Dark,
+            var other => throw new InvalidOperationException($"Type à prévoir dans ce test : {name} ({other?.GetType().Name})."),
+        };
+
+        service.Update(s => property.SetValue(s, changed));
+
+        Assert.Equal(changed, property.GetValue(service.Current));
+        Assert.Equal(changed, property.GetValue(new JsonSettingsService(path).Current));
+        Assert.Equal(1, notifications);
+    }
+
+    public static TheoryData<string> EverySetting() =>
+        [.. typeof(AppSettings).GetProperties().Where(p => p.CanWrite).Select(p => p.Name)];
+
+    private sealed class TwoShells : ILocalShellCatalog
+    {
+        public IReadOnlyList<LocalShell> GetShells() =>
+        [
+            new("pwsh", "PowerShell", @"C:\Program Files\PowerShell\7\pwsh.exe", ["-NoLogo"]),
+            new("cmd", "Invite de commandes", @"C:\Windows\System32\cmd.exe", []),
+        ];
     }
 
     [Fact]

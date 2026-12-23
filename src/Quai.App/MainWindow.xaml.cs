@@ -105,6 +105,7 @@ public sealed partial class MainWindow : Window
             SetPaneOverlay(NavView.IsPaneOpen && NavView.DisplayMode != NavigationViewDisplayMode.Expanded);
 
         AppWindow.Closing += OnClosing;
+        Activated += OnActivated;
 
         ResizeForDpi(1240, 800);
         NavigateTo(ConnectionsTag);
@@ -192,6 +193,16 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             _logger.LogError(ex, "Formulaire « idée ou bug » interrompu");
+        }
+    }
+
+    /// <summary>Retour dans cette fenêtre : une autre fenêtre de Quai a pu modifier le carnet ou les snippets entre-temps.</summary>
+    private void OnActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState != WindowActivationState.Deactivated)
+        {
+            (FindPage(ConnectionsTag) as ConnectionsPage)?.ViewModel.Refresh();
+            (FindPage(SnippetsTag) as SnippetsPage)?.ViewModel.Refresh();
         }
     }
 

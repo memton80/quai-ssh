@@ -5,7 +5,7 @@ using Quai.Core.Models;
 
 namespace Quai.Core.Storage;
 
-/// <summary>Réglages de l'application, lus une fois puis enregistrés à chaque modification.</summary>
+/// <summary>Réglages de l'application, enregistrés à chaque modification et relus si une autre fenêtre de Quai les change.</summary>
 public interface ISettingsService
 {
     /// <summary>Déclenché après chaque modification enregistrée.</summary>
@@ -20,10 +20,12 @@ public interface ISettingsService
 
 public sealed class JsonSettingsService : ISettingsService
 {
-    private readonly string _path;
+    private readonly SharedJsonFile<AppSettings> _file;
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
-    private AppSettings? _settings;
+
+    // Révision que cette fenêtre applique : celle de sa première lecture, puis de sa dernière annonce.
+    private int? _applied;
 
     public JsonSettingsService(AppPaths paths, ILogger<JsonSettingsService>? logger = null)
         : this(paths.SettingsFile, logger)
@@ -32,8 +34,8 @@ public sealed class JsonSettingsService : ISettingsService
 
     public JsonSettingsService(string path, ILogger<JsonSettingsService>? logger = null)
     {
-        _path = path;
         _logger = logger ?? NullLogger<JsonSettingsService>.Instance;
+        _file = new SharedJsonFile<AppSettings>(path, QuaiJsonContext.Default.AppSettings, _logger);
     }
 
     public event EventHandler? Changed;
@@ -59,62 +61,53 @@ public sealed class JsonSettingsService : ISettingsService
             var updated = current.Clone();
             change(updated);
             updated.Normalize();
-            if (Same(current, updated))
+            if (!Same(current, updated))
+            {
+                try
+                {
+                    _file.Write(updated);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Le réglage reste appliqué pour cette session même s'il n'a pas pu être enregistré.
+                    _logger.LogWarning(ex, "Enregistrement des réglages impossible");
+                }
+            }
+
+            // Déjà dans le fichier ne veut pas dire déjà appliqué ici : une autre fenêtre a pu faire le même choix avant.
+            if (_file.Revision == _applied)
             {
                 return;
             }
 
-            _settings = updated;
-            try
-            {
-                JsonFile.Write(_path, updated, QuaiJsonContext.Default.AppSettings);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Le réglage reste appliqué pour cette session même s'il n'a pas pu être enregistré.
-                _logger.LogWarning(ex, "Enregistrement des réglages impossible");
-            }
+            _applied = _file.Revision;
         }
 
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// Rien n'a changé si le fichier serait le même. Pas de comparaison champ par champ : un réglage oublié n'y serait
+    /// jamais enregistré, sans que rien ne le signale.
+    /// </summary>
     private static bool Same(AppSettings a, AppSettings b) =>
-        a.Theme == b.Theme
-        && a.TerminalFontSize == b.TerminalFontSize
-        && a.TerminalFluentBackground == b.TerminalFluentBackground
-        && a.CheckForUpdates == b.CheckForUpdates
-        && a.KeepAliveSeconds == b.KeepAliveSeconds
-        && a.AutoReconnect == b.AutoReconnect
-        && string.Equals(a.TerminalFontFamily, b.TerminalFontFamily, StringComparison.Ordinal);
+        JsonSerializer.Serialize(a, QuaiJsonContext.Default.AppSettings) == JsonSerializer.Serialize(b, QuaiJsonContext.Default.AppSettings);
 
     private AppSettings Load()
     {
-        if (_settings is not null)
-        {
-            return _settings;
-        }
-
+        AppSettings settings;
         try
         {
-            _settings = JsonFile.Read(_path, QuaiJsonContext.Default.AppSettings) ?? new AppSettings();
+            settings = _file.Read();
         }
-        catch (Exception ex) when (ex is JsonException or NotSupportedException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning(ex, "Réglages illisibles, retour aux valeurs par défaut");
-            try
-            {
-                JsonFile.Quarantine(_path);
-            }
-            catch (Exception quarantine) when (quarantine is IOException or UnauthorizedAccessException)
-            {
-                // Le fichier illisible reste en place ; il sera remplacé au prochain enregistrement.
-            }
-
-            _settings = new AppSettings();
+            _logger.LogWarning(ex, "Réglages inaccessibles, valeurs par défaut en attendant");
+            settings = new AppSettings();
         }
 
-        _settings.Normalize();
-        return _settings;
+        _applied ??= _file.Revision;
+        settings.Normalize();
+        return settings;
     }
 }

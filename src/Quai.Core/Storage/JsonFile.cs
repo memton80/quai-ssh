@@ -6,20 +6,24 @@ namespace Quai.Core.Storage;
 /// <summary>Lecture / écriture JSON avec remplacement atomique du fichier (format : <see cref="QuaiJsonContext"/>).</summary>
 internal static class JsonFile
 {
-    public static T? Read<T>(string path, JsonTypeInfo<T> typeInfo)
-        where T : class
+    /// <summary>Contenu du fichier, ou <c>null</c> s'il n'existe pas. Le lire n'empêche personne de le remplacer au même moment.</summary>
+    public static byte[]? Read(string path)
     {
         if (!File.Exists(path))
         {
             return null;
         }
 
-        using var stream = File.OpenRead(path);
-        return JsonSerializer.Deserialize(stream, typeInfo);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var content = new byte[stream.Length];
+        stream.ReadExactly(content);
+        return content;
     }
 
-    public static void Write<T>(string path, T value, JsonTypeInfo<T> typeInfo)
+    /// <returns>Contenu écrit.</returns>
+    public static byte[] Write<T>(string path, T value, JsonTypeInfo<T> typeInfo)
     {
+        var content = JsonSerializer.SerializeToUtf8Bytes(value, typeInfo);
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory))
         {
@@ -28,12 +32,9 @@ internal static class JsonFile
 
         // Écriture dans un fichier temporaire puis remplacement : pas de fichier à moitié écrit en cas de coupure.
         var temp = path + ".tmp";
-        using (var stream = File.Create(temp))
-        {
-            JsonSerializer.Serialize(stream, value, typeInfo);
-        }
-
+        File.WriteAllBytes(temp, content);
         File.Move(temp, path, overwrite: true);
+        return content;
     }
 
     /// <summary>Met de côté un fichier illisible pour ne pas l'écraser.</summary>
