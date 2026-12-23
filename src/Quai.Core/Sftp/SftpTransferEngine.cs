@@ -1,11 +1,16 @@
+using Renci.SshNet.Common;
+
 namespace Quai.Core.Sftp;
 
 /// <summary>
 /// Transferts de fichiers et de dossiers entiers au-dessus des opérations élémentaires d'une session SFTP.
 /// La progression est un cumul d'octets sur l'ensemble de l'élément transféré.
+/// Un fichier existant, d'un côté comme de l'autre, reste entier tant que son remplaçant n'est pas arrivé au complet.
 /// </summary>
 public sealed class SftpTransferEngine
 {
+    private const int FileBufferSize = 128 * 1024;
+
     private readonly ISftpSession _session;
 
     public SftpTransferEngine(ISftpSession session)
@@ -64,8 +69,9 @@ public sealed class SftpTransferEngine
         CancellationToken cancellationToken = default)
     {
         var counter = new Counter(progress);
-        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(localPath));
-        await UploadCoreAsync(localPath, RemotePath.Combine(remoteDirectory, name), counter, cancellationToken).ConfigureAwait(false);
+        var remotePath = RemotePath.Combine(remoteDirectory, Path.GetFileName(Path.TrimEndingDirectorySeparator(localPath)));
+        var exists = await _session.ExistsAsync(remotePath, cancellationToken).ConfigureAwait(false);
+        await UploadCoreAsync(localPath, remotePath, exists, counter, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Récupère un fichier ou un dossier (récursivement) dans <paramref name="localDirectory"/>.</summary>
@@ -126,13 +132,19 @@ public sealed class SftpTransferEngine
             AttributesToSkip = FileAttributes.ReparsePoint,
         });
 
-    private async Task UploadCoreAsync(string localPath, string remotePath, Counter counter, CancellationToken cancellationToken)
+    /// <param name="exists">La destination est déjà sur le serveur.</param>
+    private async Task UploadCoreAsync(string localPath, string remotePath, bool exists, Counter counter, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         if (Directory.Exists(localPath))
         {
-            if (!await _session.ExistsAsync(remotePath, cancellationToken).ConfigureAwait(false))
+            HashSet<string> present = [];
+            if (exists)
+            {
+                present = [.. (await _session.ListAsync(remotePath, cancellationToken).ConfigureAwait(false)).Select(e => e.Name)];
+            }
+            else
             {
                 await _session.CreateDirectoryAsync(remotePath, cancellationToken).ConfigureAwait(false);
             }
@@ -146,30 +158,63 @@ public sealed class SftpTransferEngine
                     continue;
                 }
 
-                await UploadCoreAsync(child.FullName, RemotePath.Combine(remotePath, child.Name), counter, cancellationToken).ConfigureAwait(false);
+                await UploadCoreAsync(child.FullName, RemotePath.Combine(remotePath, child.Name), present.Contains(child.Name), counter, cancellationToken).ConfigureAwait(false);
             }
 
             return;
         }
 
-        var file = new FileInfo(localPath);
-        var done = false;
-        try
+        // Ouvert avant de toucher au serveur : un fichier verrouillé par une autre application n'y change rien.
+        await using var content = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.Read, FileBufferSize, useAsync: true);
+        var lastWriteTimeUtc = File.GetLastWriteTimeUtc(localPath);
+        if (!exists && await TryCreateAsync(content, remotePath, counter.ForFile(), cancellationToken).ConfigureAwait(false))
         {
-            await _session.UploadFileAsync(localPath, remotePath, counter.ForFile(), cancellationToken).ConfigureAwait(false);
-            done = true;
+            await TryAsync(() => _session.SetLastWriteTimeAsync(remotePath, lastWriteTimeUtc, cancellationToken)).ConfigureAwait(false);
         }
-        finally
+        else
         {
-            if (!done)
-            {
-                // Transfert annulé ou en échec : ne pas laisser un fichier tronqué qui aurait l'air complet.
-                await TryAsync(() => _session.DeleteFileAsync(remotePath, CancellationToken.None)).ConfigureAwait(false);
-            }
+            await _session.ReplaceFileAsync(content, remotePath, lastWriteTimeUtc, counter.ForFile(), cancellationToken).ConfigureAwait(false);
         }
 
-        counter.CompleteFile(file.Length);
-        await TryAsync(() => _session.SetLastWriteTimeAsync(remotePath, file.LastWriteTimeUtc, cancellationToken)).ConfigureAwait(false);
+        counter.CompleteFile(content.Length);
+    }
+
+    /// <summary>
+    /// Crée un fichier sur le serveur ; interrompu, il en est retiré (tronqué, il aurait l'air complet). Faux si un fichier
+    /// porte en fait déjà ce nom : arrivé depuis la lecture du dossier, ou noté autrement (casse, accents) par le serveur.
+    /// </summary>
+    private async Task<bool> TryCreateAsync(FileStream content, string remotePath, IProgress<long>? progress, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _session.CreateFileAsync(content, remotePath, progress, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (SftpException) when (content.Position == 0)
+        {
+            // Refusé avant le premier octet : rien n'a été créé, et ce qui porte ce nom ne vient pas de nous.
+            if (await _session.ExistsAsync(remotePath, cancellationToken).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            throw;
+        }
+        catch
+        {
+            await TryAsync(() => RemoveUnfinishedAsync(remotePath, content.Position)).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>Retire le fichier que l'envoi interrompu vient de créer, et lui seul : il ne contient que ce qui a été envoyé.</summary>
+    private async Task RemoveUnfinishedAsync(string remotePath, long sent)
+    {
+        var unfinished = await _session.GetStampAsync(remotePath, CancellationToken.None).ConfigureAwait(false);
+        if (unfinished.Size <= sent)
+        {
+            await _session.DeleteFileAsync(remotePath, CancellationToken.None).ConfigureAwait(false);
+        }
     }
 
     private async Task DownloadCoreAsync(RemoteEntry entry, string localPath, Counter counter, CancellationToken cancellationToken)
@@ -192,25 +237,30 @@ public sealed class SftpTransferEngine
             return;
         }
 
-        var done = false;
+        if (File.Exists(localPath))
+        {
+            // En lecture seule ou ouvert par une autre application : refusé tout de suite, pas après le téléchargement.
+            using var probe = new FileStream(localPath, FileMode.Open, FileAccess.Write, FileShare.None);
+        }
+
+        var partial = Path.Combine(Path.GetDirectoryName(localPath)!, $".quai-{Guid.NewGuid():N}.partial");
         try
         {
-            await _session.DownloadFileAsync(entry.FullPath, localPath, counter.ForFile(), cancellationToken).ConfigureAwait(false);
-            done = true;
+            await _session.DownloadFileAsync(entry.FullPath, partial, counter.ForFile(), cancellationToken).ConfigureAwait(false);
+            File.Move(partial, localPath, overwrite: true);
         }
-        finally
+        catch
         {
-            if (!done)
+            try
             {
-                try
-                {
-                    File.Delete(localPath);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    // Le fichier partiel reste en place.
-                }
+                File.Delete(partial);
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Le fichier provisoire reste en place, à un nom reconnaissable.
+            }
+
+            throw;
         }
 
         counter.CompleteFile(entry.Size);

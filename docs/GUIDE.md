@@ -34,8 +34,8 @@ Tout ce que Quai SSH sait faire, en détail. Pour une présentation rapide, voir
 **Explorateur SFTP**
 - Double panneau : cet ordinateur à gauche, le serveur à droite, séparateur redimensionnable.
 - Envoi et téléchargement de fichiers et de dossiers entiers, par boutons ou par **glisser-déposer** (entre les panneaux, ou depuis l'Explorateur Windows vers le serveur).
-- File de transferts avec progression et **annulation** ; confirmation avant tout écrasement.
-- Renommer, nouveau dossier, **droits** (cases à cocher + notation octale), supprimer — toujours avec confirmation côté serveur, via la corbeille côté local.
+- File de transferts avec progression et **annulation** ; confirmation avant tout écrasement. Un fichier remplacé, sur le serveur comme sur le PC, reste intact tant que le nouveau n'est pas arrivé en entier : une annulation, un échec ou une coupure ne lui coûtent rien.
+- Renommer, nouveau dossier, **droits** (cases à cocher + notation octale ; setuid, setgid et sticky sont affichés et conservés), supprimer — toujours avec confirmation côté serveur, via la corbeille côté local.
 - **Modifier un fichier du serveur dans votre éditeur** (comme WinSCP) : clic droit → « Modifier » (`F4`) ouvre le fichier dans l'application associée (Bloc-notes, VS Code…), « Modifier avec… » laisse choisir. Chaque enregistrement est renvoyé sur le serveur, à sa place (droits conservés). Si le fichier a changé sur le serveur entre-temps, Quai SSH demande avant de l'écraser ; si la connexion est coupée, la modification part à la reconnexion. Le suivi dure tant que l'onglet SFTP reste ouvert (bandeau en haut de l'explorateur) ; la copie locale est ensuite effacée. « Arrêter le suivi », fermer l'onglet ou quitter Quai SSH renvoie d'abord les modifications en attente ; si elles ne peuvent pas partir (connexion perdue…), Quai SSH demande avant de les perdre.
 - Clavier : `Entrée` ouvre, `Retour arrière` remonte, `F2` renomme, `F4` modifie, `F5` actualise, `Suppr` supprime.
 
@@ -97,6 +97,8 @@ Dans `%LOCALAPPDATA%\Quai` :
 - Pas encore de tunnels / redirection de ports, de rebond (jump host), d'agent OpenSSH, ni d'import `ssh_config` / PuTTY.
 - Port série : noms `COMn` uniquement, pas de nom « parlant » de l'adaptateur dans la liste, ni écho local, ni conversion des fins de ligne (Entrée envoie CR, comme PuTTY), ni journal de session.
 - Un seul transfert à la fois par onglet SFTP, sans reprise après interruption.
+- Si la connexion tombe pendant le remplacement d'un fichier, un fichier provisoire `.quai-….partial` peut rester à côté sur le serveur : vous pouvez le supprimer sans risque.
+- Un fichier dont votre compte ne peut pas reprendre le propriétaire ou le groupe, ou placé dans un dossier où il ne peut rien créer, est réécrit sur place : l'envoi ne s'annule pas en route, et une coupure réseau à ce moment-là peut l'abîmer.
 - Connexion rapide : mot de passe uniquement (pour une clé privée, ajoutez la connexion au carnet). Pas de reconnexion automatique pour un port série.
 - « Ouvrir le SFTP dans ce dossier » sans annonce du shell : serveurs Linux seulement (lecture de `/proc`) ; ailleurs, ou dans un shell `sudo`, l'explorateur s'ouvre dans le dossier personnel ou celui du dernier shell lisible.
 - Pas de glisser-déposer du serveur vers l'Explorateur Windows (passer par le panneau local).

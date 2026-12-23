@@ -15,6 +15,12 @@ internal static class SshTestServer
     /// <summary>Même machine, autre clé d'hôte.</summary>
     public static int AlternatePort => int.Parse(Read("QUAI_TEST_SSH_ALT_PORT") ?? "0");
 
+    /// <summary>Même machine et même compte, mais SFTP sans l'extension « posix-rename » (serveurs autres qu'OpenSSH).</summary>
+    public static int BasicPort => int.Parse(Read("QUAI_TEST_SSH_BASIC_PORT") ?? "0");
+
+    /// <summary>Second groupe du compte de test.</summary>
+    public static string SharedGroup => Read("QUAI_TEST_SSH_GROUP") ?? string.Empty;
+
     public static string User => Read("QUAI_TEST_SSH_USER") ?? string.Empty;
 
     public static string Password => Read("QUAI_TEST_SSH_PASSWORD") ?? string.Empty;

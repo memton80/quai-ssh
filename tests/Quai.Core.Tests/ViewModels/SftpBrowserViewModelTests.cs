@@ -314,6 +314,120 @@ public sealed class SftpBrowserViewModelTests : IDisposable
         Assert.False(vm.HasTransfers);
     }
 
+    // ---- Remplacement d'un fichier existant : l'ancien reste entier tant que le nouveau n'est pas arrivé -----
+
+    [Fact]
+    public async Task Cancelling_an_upload_keeps_the_server_file_it_was_replacing()
+    {
+        var vm = await ConnectedAsync();
+        _remote.TransferGate = new TaskCompletionSource();
+        await vm.UploadAsync([LocalFile("notes.txt", new string('n', 1000))]);
+        var running = vm.Transfers[0];
+        await WaitForAsync(() => running.TransferredBytes > 0);
+
+        running.Cancel();
+        await WaitForAsync(() => !running.IsActive);
+
+        Assert.Equal(TransferStatus.Cancelled, running.Status);
+        Assert.Equal("bonjour", _remote.ReadText("/home/alice/notes.txt"));
+    }
+
+    [Fact]
+    public async Task A_refused_upload_keeps_the_server_file_it_was_replacing()
+    {
+        var vm = await ConnectedAsync();
+        _remote.NextError = new SftpPermissionDeniedException("Permission denied");
+
+        await vm.UploadAsync([LocalFile("notes.txt", "nouvelle version")]);
+        await WaitForAsync(() => vm.Transfers.All(t => !t.IsActive));
+
+        Assert.Equal("Transfer_Failed(Sftp_PermissionDenied)", vm.Transfers[0].Detail);
+        Assert.Equal("bonjour", _remote.ReadText("/home/alice/notes.txt"));
+    }
+
+    [Fact]
+    public async Task A_local_file_locked_by_another_application_never_costs_the_server_file()
+    {
+        var vm = await ConnectedAsync();
+        var source = LocalFile("notes.txt", "nouvelle version");
+
+        using (new FileStream(source, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await vm.UploadAsync([source]);
+            await WaitForAsync(() => vm.Transfers.All(t => !t.IsActive));
+        }
+
+        Assert.Equal(TransferStatus.Failed, vm.Transfers[0].Status);
+        Assert.Equal("bonjour", _remote.ReadText("/home/alice/notes.txt"));
+        Assert.Empty(_remote.Operations);
+    }
+
+    [Fact]
+    public async Task Cancelling_a_folder_upload_keeps_the_files_already_on_the_server()
+    {
+        var vm = await ConnectedAsync();
+        _remote.TransferGate = new TaskCompletionSource();
+        LocalFile(Path.Combine("docs", "rapport.txt"), new string('r', 1000));
+        await vm.UploadAsync([_local.File("docs")]);
+        var running = vm.Transfers[0];
+        await WaitForAsync(() => running.TransferredBytes > 0);
+
+        running.Cancel();
+        await WaitForAsync(() => !running.IsActive);
+
+        Assert.Equal("contenu du rapport", _remote.ReadText("/home/alice/docs/rapport.txt"));
+    }
+
+    [Fact]
+    public async Task Cancelling_a_download_keeps_the_local_file_it_was_replacing()
+    {
+        var vm = await ConnectedAsync();
+        var local = LocalFile("notes.txt", "version locale");
+        _remote.TransferGate = new TaskCompletionSource();
+        await vm.DownloadAsync([Item(vm.RemoteItems, "notes.txt")]);
+        var running = vm.Transfers[0];
+        await WaitForAsync(() => running.TransferredBytes > 0);
+
+        running.Cancel();
+        await WaitForAsync(() => !running.IsActive);
+
+        Assert.Equal(TransferStatus.Cancelled, running.Status);
+        Assert.Equal("version locale", File.ReadAllText(local));
+        Assert.Equal([local], Directory.GetFiles(_local.Path));
+    }
+
+    [Fact]
+    public async Task A_refused_download_keeps_the_local_file_it_was_replacing()
+    {
+        var vm = await ConnectedAsync();
+        var local = LocalFile("notes.txt", "version locale");
+        _remote.NextError = new SftpPermissionDeniedException("Permission denied");
+
+        await vm.DownloadAsync([Item(vm.RemoteItems, "notes.txt")]);
+        await WaitForAsync(() => vm.Transfers.All(t => !t.IsActive));
+
+        Assert.Equal(TransferStatus.Failed, vm.Transfers[0].Status);
+        Assert.Equal("version locale", File.ReadAllText(local));
+        Assert.Equal([local], Directory.GetFiles(_local.Path));
+    }
+
+    [Fact]
+    public async Task Downloading_over_a_local_file_in_use_fails_without_transferring_anything()
+    {
+        var vm = await ConnectedAsync();
+        var local = LocalFile("notes.txt", "version locale");
+
+        using (new FileStream(local, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await vm.DownloadAsync([Item(vm.RemoteItems, "notes.txt")]);
+            await WaitForAsync(() => vm.Transfers.All(t => !t.IsActive));
+        }
+
+        Assert.Equal(TransferStatus.Failed, vm.Transfers[0].Status);
+        Assert.Empty(_remote.Operations);
+        Assert.Equal("version locale", File.ReadAllText(local));
+    }
+
     // ---- Opérations distantes ----------------------------------------------------------------
 
     [Fact]

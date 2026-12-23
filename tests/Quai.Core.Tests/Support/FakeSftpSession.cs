@@ -1,6 +1,7 @@
 using Quai.Core.Services;
 using Quai.Core.Sftp;
 using Renci.SshNet.Common;
+using Renci.SshNet.Sftp;
 
 namespace Quai.Core.Tests.Support;
 
@@ -88,12 +89,43 @@ public sealed class FakeSftpSession : ISftpSession
     {
         ThrowPending();
         var content = await File.ReadAllBytesAsync(localPath, cancellationToken);
-        await SimulateTransferAsync(content.Length, progress, cancellationToken);
-        // Écriture en place, comme un vrai serveur : les droits d'un fichier existant sont conservés, la date avance.
+        // Écriture en place, comme un vrai serveur : les droits d'un fichier existant sont conservés, la date avance, et
+        // son contenu est perdu dès l'ouverture (le fichier reste incomplet tant que l'envoi n'est pas fini).
         var mode = _nodes.TryGetValue(remotePath, out var existing) ? existing.Mode : 0b110_100_100;
         var modified = existing is null ? DateTime.Now : existing.Modified.AddSeconds(10);
+        _nodes[remotePath] = new Node { Content = content[..(content.Length / 2)], Mode = mode, Modified = modified };
+        await SimulateTransferAsync(content.Length, progress, cancellationToken);
         _nodes[remotePath] = new Node { Content = content, Mode = mode, Modified = modified };
         Operations.Add($"upload {remotePath}");
+    }
+
+    public async Task CreateFileAsync(Stream content, string remotePath, IProgress<long>? progress = null, CancellationToken cancellationToken = default)
+    {
+        ThrowPending();
+        if (_nodes.ContainsKey(remotePath))
+        {
+            throw new SftpException(StatusCode.Failure, "Failure");
+        }
+
+        // Le fichier existe dès l'ouverture, et reste incomplet tant que l'envoi n'est pas fini.
+        var bytes = await ReceiveAsync(
+            content, half => _nodes[remotePath] = new Node { Content = half, Mode = 0b110_100_100, Modified = DateTime.Now }, progress, cancellationToken);
+        _nodes[remotePath] = new Node { Content = bytes, Mode = 0b110_100_100, Modified = DateTime.Now };
+        Operations.Add($"create {remotePath}");
+    }
+
+    public async Task ReplaceFileAsync(Stream content, string remotePath, DateTime lastWriteTimeUtc, IProgress<long>? progress = null, CancellationToken cancellationToken = default)
+    {
+        ThrowPending();
+        if (!_nodes.TryGetValue(remotePath, out var original))
+        {
+            throw new SftpPathNotFoundException("No such file");
+        }
+
+        // L'original reste en place jusqu'à l'arrivée du dernier octet.
+        var bytes = await ReceiveAsync(content, _ => { }, progress, cancellationToken);
+        _nodes[remotePath] = new Node { Content = bytes, Mode = original.Mode, Modified = lastWriteTimeUtc.ToLocalTime() };
+        Operations.Add($"replace {remotePath}");
     }
 
     public async Task DownloadFileAsync(string remotePath, string localPath, IProgress<long>? progress = null, CancellationToken cancellationToken = default)
@@ -156,6 +188,18 @@ public sealed class FakeSftpSession : ISftpSession
         Disposed = true;
         IsConnected = false;
         return ValueTask.CompletedTask;
+    }
+
+    /// <summary>Lit l'envoi en deux moitiés ; <paramref name="onHalf"/> reçoit la première avant l'attente éventuelle.</summary>
+    private async Task<byte[]> ReceiveAsync(Stream content, Action<byte[]> onHalf, IProgress<long>? progress, CancellationToken cancellationToken)
+    {
+        var bytes = new byte[content.Length];
+        var half = bytes.Length / 2;
+        await content.ReadExactlyAsync(bytes.AsMemory(0, half), cancellationToken);
+        onHalf(bytes[..half]);
+        await SimulateTransferAsync(bytes.Length, progress, cancellationToken);
+        await content.ReadExactlyAsync(bytes.AsMemory(half), cancellationToken);
+        return bytes;
     }
 
     private async Task SimulateTransferAsync(long size, IProgress<long>? progress, CancellationToken cancellationToken)

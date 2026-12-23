@@ -19,6 +19,11 @@ if ! id "$USER_NAME" >/dev/null 2>&1; then
 fi
 echo "$USER_NAME:$PASSWORD" | $SUDO chpasswd
 
+# Second groupe : un fichier remplacé doit garder le sien.
+SHARED_GROUP="quaipartage"
+$SUDO groupadd -f "$SHARED_GROUP"
+$SUDO usermod -aG "$SHARED_GROUP" "$USER_NAME"
+
 mkdir -p "$WORK"
 chmod 755 "$WORK"
 
@@ -37,6 +42,15 @@ $SUDO install -d -m 700 -o "$USER_NAME" -g "$USER_NAME" "$HOME_DIR/.ssh"
 cat "$WORK/client_plain.pub" "$WORK/client_encrypted.pub" "$WORK/client_rsa.pub" | $SUDO tee "$HOME_DIR/.ssh/authorized_keys" >/dev/null
 $SUDO chown "$USER_NAME:$USER_NAME" "$HOME_DIR/.ssh/authorized_keys"
 $SUDO chmod 600 "$HOME_DIR/.ssh/authorized_keys"
+
+# Fichiers que le compte de test peut modifier sans pouvoir en reprendre le propriétaire (le premier) ou le groupe (le second).
+RIGHTS_DIR="$HOME_DIR/droits"
+$SUDO install -d -m 755 -o "$USER_NAME" -g "$USER_NAME" "$RIGHTS_DIR"
+echo ancien | $SUDO tee "$RIGHTS_DIR/autre-proprietaire.conf" "$RIGHTS_DIR/autre-groupe.conf" >/dev/null
+$SUDO chown "root:$SHARED_GROUP" "$RIGHTS_DIR/autre-proprietaire.conf"
+$SUDO chmod 664 "$RIGHTS_DIR/autre-proprietaire.conf"
+$SUDO chown "$USER_NAME:root" "$RIGHTS_DIR/autre-groupe.conf"
+$SUDO chmod 640 "$RIGHTS_DIR/autre-groupe.conf"
 
 write_config() { # $1 = fichier, $2 = port, $3 = clé d'hôte
   cat > "$1" <<CONF
@@ -62,21 +76,28 @@ CONF
   fi
 }
 
-# Deux serveurs : le second présente une autre clé d'hôte (même machine, autre port).
+# Trois serveurs sur la même machine : le deuxième présente une autre clé d'hôte, le troisième n'a pas l'extension
+# SFTP « posix-rename » (renommage qui remplace d'un coup), comme bien des serveurs autres qu'OpenSSH.
 ALT_PORT=$((PORT + 1))
+BASIC_PORT=$((PORT + 2))
 $SUDO mkdir -p /run/sshd
 write_config "$WORK/sshd_config" "$PORT" "$WORK/host_ed25519"
 write_config "$WORK/sshd_config_alt" "$ALT_PORT" "$WORK/host_ed25519_alt"
+write_config "$WORK/sshd_config_basic" "$BASIC_PORT" "$WORK/host_ed25519"
+sed -i 's/^Subsystem sftp internal-sftp$/Subsystem sftp internal-sftp -P posix-rename/' "$WORK/sshd_config_basic"
 ssh -V 2>&1 | sed 's/^/Serveur de test : /' >&2
 $SUDO "$SSHD" -f "$WORK/sshd_config"
 $SUDO "$SSHD" -f "$WORK/sshd_config_alt"
+$SUDO "$SSHD" -f "$WORK/sshd_config_basic"
 
 OUT="${1:-/dev/stdout}"
 {
   echo "QUAI_TEST_SSH_HOST=127.0.0.1"
   echo "QUAI_TEST_SSH_PORT=$PORT"
   echo "QUAI_TEST_SSH_ALT_PORT=$ALT_PORT"
+  echo "QUAI_TEST_SSH_BASIC_PORT=$BASIC_PORT"
   echo "QUAI_TEST_SSH_USER=$USER_NAME"
+  echo "QUAI_TEST_SSH_GROUP=$SHARED_GROUP"
   echo "QUAI_TEST_SSH_PASSWORD=$PASSWORD"
   echo "QUAI_TEST_SSH_KEY=$WORK/client_plain"
   echo "QUAI_TEST_SSH_KEY_RSA=$WORK/client_rsa"
