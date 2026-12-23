@@ -43,16 +43,20 @@ cat "$WORK/client_plain.pub" "$WORK/client_encrypted.pub" "$WORK/client_rsa.pub"
 $SUDO chown "$USER_NAME:$USER_NAME" "$HOME_DIR/.ssh/authorized_keys"
 $SUDO chmod 600 "$HOME_DIR/.ssh/authorized_keys"
 
-# Fichiers que le compte de test peut modifier sans pouvoir en reprendre le propriétaire (le premier) ou le groupe (le second).
+# Fichiers que le compte de test peut modifier sans pouvoir les remplacer par un équivalent : il ne peut pas en reprendre le
+# propriétaire (le premier) ou le groupe (le second), et le troisième est monté seul, comme « docker run -v site.conf:… ».
 RIGHTS_DIR="$HOME_DIR/droits"
 $SUDO install -d -m 755 -o "$USER_NAME" -g "$USER_NAME" "$RIGHTS_DIR"
-echo ancien | $SUDO tee "$RIGHTS_DIR/autre-proprietaire.conf" "$RIGHTS_DIR/autre-groupe.conf" >/dev/null
+MOUNTED_FILE="$RIGHTS_DIR/monte.conf"
+echo ancien | $SUDO tee "$RIGHTS_DIR/autre-proprietaire.conf" "$RIGHTS_DIR/autre-groupe.conf" "$MOUNTED_FILE" >/dev/null
 $SUDO chown "root:$SHARED_GROUP" "$RIGHTS_DIR/autre-proprietaire.conf"
 $SUDO chmod 664 "$RIGHTS_DIR/autre-proprietaire.conf"
 $SUDO chown "$USER_NAME:root" "$RIGHTS_DIR/autre-groupe.conf"
 $SUDO chmod 640 "$RIGHTS_DIR/autre-groupe.conf"
+$SUDO chown "$USER_NAME:$USER_NAME" "$MOUNTED_FILE"
+$SUDO chmod 644 "$MOUNTED_FILE"
 
-write_config() { # $1 = fichier, $2 = port, $3 = clé d'hôte
+write_config() { # $1 = fichier, $2 = port, $3 = clé d'hôte, $4 = requêtes SFTP refusées (aucune par défaut)
   cat > "$1" <<CONF
 Port $2
 ListenAddress 127.0.0.1
@@ -66,7 +70,7 @@ PermitRootLogin no
 AllowUsers $USER_NAME
 MaxStartups 100:30:200
 MaxAuthTries 10
-Subsystem sftp internal-sftp
+Subsystem sftp internal-sftp${4:+ -P $4}
 LogLevel ERROR
 CONF
   # OpenSSH >= 9.8 pénalise les adresses qui échouent à s'authentifier ; les tests provoquent
@@ -76,24 +80,28 @@ CONF
   fi
 }
 
-# Quatre serveurs sur la même machine : le deuxième présente une autre clé d'hôte, le troisième n'a pas l'extension
-# SFTP « posix-rename » (renommage qui remplace d'un coup), comme bien des serveurs autres qu'OpenSSH, et le quatrième
-# refuse tout renommage (serveur de dépôt verrouillé).
+# Plusieurs serveurs sur la même machine :
+# - un qui présente une autre clé d'hôte ;
+# - un sans l'extension SFTP « posix-rename » (renommage qui remplace d'un coup), comme bien des serveurs autres qu'OpenSSH ;
+# - un qui refuse tout renommage (serveur de dépôt verrouillé) ;
+# - un qui ouvre les fichiers mais refuse ce qu'on y écrit (quota atteint, taille limitée).
 ALT_PORT=$((PORT + 1))
 BASIC_PORT=$((PORT + 2))
 NO_RENAME_PORT=$((PORT + 3))
+NO_WRITE_PORT=$((PORT + 4))
 $SUDO mkdir -p /run/sshd
 write_config "$WORK/sshd_config" "$PORT" "$WORK/host_ed25519"
 write_config "$WORK/sshd_config_alt" "$ALT_PORT" "$WORK/host_ed25519_alt"
-write_config "$WORK/sshd_config_basic" "$BASIC_PORT" "$WORK/host_ed25519"
-sed -i 's/^Subsystem sftp internal-sftp$/Subsystem sftp internal-sftp -P posix-rename/' "$WORK/sshd_config_basic"
-write_config "$WORK/sshd_config_no_rename" "$NO_RENAME_PORT" "$WORK/host_ed25519"
-sed -i 's/^Subsystem sftp internal-sftp$/Subsystem sftp internal-sftp -P posix-rename,rename/' "$WORK/sshd_config_no_rename"
+write_config "$WORK/sshd_config_basic" "$BASIC_PORT" "$WORK/host_ed25519" posix-rename
+write_config "$WORK/sshd_config_no_rename" "$NO_RENAME_PORT" "$WORK/host_ed25519" posix-rename,rename
+write_config "$WORK/sshd_config_no_write" "$NO_WRITE_PORT" "$WORK/host_ed25519" write
 ssh -V 2>&1 | sed 's/^/Serveur de test : /' >&2
-$SUDO "$SSHD" -f "$WORK/sshd_config"
+# Le montage n'existe que pour ce serveur (espace de noms à part) et disparaît avec lui.
+$SUDO unshare --mount sh -c 'mount --bind "$1" "$1" && exec "$2" -f "$3"' sh "$MOUNTED_FILE" "$SSHD" "$WORK/sshd_config"
 $SUDO "$SSHD" -f "$WORK/sshd_config_alt"
 $SUDO "$SSHD" -f "$WORK/sshd_config_basic"
 $SUDO "$SSHD" -f "$WORK/sshd_config_no_rename"
+$SUDO "$SSHD" -f "$WORK/sshd_config_no_write"
 
 OUT="${1:-/dev/stdout}"
 {
@@ -102,6 +110,7 @@ OUT="${1:-/dev/stdout}"
   echo "QUAI_TEST_SSH_ALT_PORT=$ALT_PORT"
   echo "QUAI_TEST_SSH_BASIC_PORT=$BASIC_PORT"
   echo "QUAI_TEST_SSH_NO_RENAME_PORT=$NO_RENAME_PORT"
+  echo "QUAI_TEST_SSH_NO_WRITE_PORT=$NO_WRITE_PORT"
   echo "QUAI_TEST_SSH_USER=$USER_NAME"
   echo "QUAI_TEST_SSH_GROUP=$SHARED_GROUP"
   echo "QUAI_TEST_SSH_PASSWORD=$PASSWORD"

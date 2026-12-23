@@ -11,10 +11,10 @@ namespace Quai.Core.Sftp;
 /// </summary>
 /// <remarks>
 /// Si le serveur ne permet pas un remplaçant équivalent (dossier fermé aux nouveaux fichiers, propriétaire ou groupe que ce
-/// compte ne peut pas reprendre), le fichier est réécrit sur place, comme le font <c>scp</c> et <c>sftp</c>. C'est le seul cas
-/// où une coupure peut l'abîmer.
+/// compte ne peut pas reprendre, renommage refusé), le fichier est réécrit sur place, comme le font <c>scp</c> et <c>sftp</c>.
+/// C'est le seul cas où une coupure peut l'abîmer.
 /// </remarks>
-internal sealed class SshFileReplacer(SftpClient client)
+internal sealed class SshFileReplacer(ISftpClient client)
 {
     // Propriétaire et groupe que le serveur donne à nos nouveaux fichiers, constatés sur un fichier provisoire.
     private (int UserId, int GroupId)? _ours;
@@ -29,7 +29,16 @@ internal sealed class SshFileReplacer(SftpClient client)
         // Demandés ensemble, pour ne pas allonger l'attente : un fichier en lecture seule est refusé avant d'envoyer quoi que
         // ce soit, et le chemin réel fait remplacer, à travers un lien symbolique, le fichier visé et non le lien.
         var lookup = client.GetAsync(remotePath, cancellationToken);
-        await Task.WhenAll(lookup, EnsureWritableAsync(remotePath, cancellationToken)).ConfigureAwait(false);
+        try
+        {
+            await Task.WhenAll(lookup, EnsureWritableAsync(remotePath, cancellationToken)).ConfigureAwait(false);
+        }
+        catch (SftpException ex) when (ex is not SftpPermissionDeniedException && lookup is { IsCompletedSuccessfully: true, Result.IsRegularFile: true })
+        {
+            // Pas une question de droits : un programme en cours d'exécution, par exemple, ne s'ouvre pas en écriture mais se
+            // remplace. Si ce fichier ne le peut pas non plus, la suite échouera sans y avoir touché.
+        }
+
         var original = await lookup.ConfigureAwait(false);
 
         if (!await TryReplaceAsync(content, original, lastWriteTimeUtc, progress, cancellationToken).ConfigureAwait(false))
@@ -60,10 +69,9 @@ internal sealed class SshFileReplacer(SftpClient client)
                 replaced = await Task.Run(() => TryTakePlace(partial, original, lastWriteTimeUtc), CancellationToken.None).ConfigureAwait(false);
             }
         }
-        catch (SftpPermissionDeniedException)
+        catch (SftpPermissionDeniedException) when (content.Position == 0)
         {
-            // Le fichier est modifiable (déjà vérifié), son dossier non : fermé aux nouveaux fichiers, ou « sticky » (comme /tmp,
-            // où seul le propriétaire d'un fichier peut le remplacer).
+            // Dossier fermé aux nouveaux fichiers. Refusé plus tard (quota, taille limitée), réessayer sur place viderait l'original.
         }
         finally
         {
@@ -99,7 +107,7 @@ internal sealed class SshFileReplacer(SftpClient client)
         return TryCopyRights(ref file, original);
     }
 
-    /// <summary>Le fichier arrivé au complet prend la place de l'original ; faux s'il ne peut pas avoir les mêmes droits.</summary>
+    /// <summary>Le fichier arrivé au complet prend la place de l'original ; faux s'il ne peut pas, ou pas avec les mêmes droits.</summary>
     private bool TryTakePlace(string partial, ISftpFile original, DateTime lastWriteTimeUtc)
     {
         // Droits revus après l'envoi : écrire dans un fichier lui retire setuid et setgid.
@@ -112,14 +120,23 @@ internal sealed class SshFileReplacer(SftpClient client)
         TrySetDate(file, lastWriteTimeUtc);
         try
         {
-            client.RenameFile(partial, original.FullName, isPosix: true);
-        }
-        catch (NotSupportedException)
-        {
-            Swap(partial, original.FullName);
-        }
+            try
+            {
+                client.RenameFile(partial, original.FullName, isPosix: true);
+            }
+            catch (NotSupportedException)
+            {
+                Swap(partial, original.FullName);
+            }
 
-        return true;
+            return true;
+        }
+        catch (SftpException)
+        {
+            // Dossier « sticky » (comme /tmp : seul le propriétaire d'un fichier peut le remplacer), fichier monté seul dans un
+            // conteneur ou ouvert par un programme sous Windows, renommage interdit… Le code d'erreur varie selon le serveur.
+            return false;
+        }
     }
 
     /// <summary>

@@ -141,7 +141,7 @@ internal sealed class SshSftpSession : ISftpSession
 
     /// <summary>Envoie un contenu ; <paramref name="overwrite"/> faux : refusé si la destination existe déjà.</summary>
     internal static Task SendAsync(
-        SftpClient client, Stream content, string remotePath, bool overwrite, IProgress<long>? progress, CancellationToken cancellationToken)
+        ISftpClient client, Stream content, string remotePath, bool overwrite, IProgress<long>? progress, CancellationToken cancellationToken)
     {
         var report = progress is null
             ? null

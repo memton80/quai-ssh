@@ -102,7 +102,7 @@ Dans `%LOCALAPPDATA%\Quai` :
 - Port série : noms `COMn` uniquement, pas de nom « parlant » de l'adaptateur dans la liste, ni écho local, ni conversion des fins de ligne (Entrée envoie CR, comme PuTTY), ni journal de session.
 - Un seul transfert à la fois par onglet SFTP, sans reprise après interruption.
 - Si la connexion tombe pendant le remplacement d'un fichier, un fichier provisoire `.quai-….partial` peut rester à côté sur le serveur : vous pouvez le supprimer sans risque.
-- Un fichier dont votre compte ne peut pas reprendre le propriétaire ou le groupe, ou placé dans un dossier où il ne peut rien créer, est réécrit sur place : l'envoi ne s'annule pas en route, et une coupure réseau à ce moment-là peut l'abîmer.
+- Un fichier que le serveur ne laisse pas remplacer par un équivalent (votre compte ne peut pas en reprendre le propriétaire ou le groupe, ni rien créer dans son dossier ; fichier monté seul dans un conteneur) est réécrit sur place : l'envoi ne s'annule pas en route, et une coupure réseau à ce moment-là peut l'abîmer.
 - Connexion rapide : mot de passe uniquement (pour une clé privée, ajoutez la connexion au carnet). Pas de reconnexion automatique pour un port série.
 - « Ouvrir le SFTP dans ce dossier » sans annonce du shell : serveurs Linux seulement (lecture de `/proc`) ; ailleurs, ou dans un shell `sudo`, l'explorateur s'ouvre dans le dossier personnel ou celui du dernier shell lisible.
 - Pas de glisser-déposer du serveur vers l'Explorateur Windows (passer par le panneau local).

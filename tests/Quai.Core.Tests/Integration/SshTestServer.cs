@@ -21,6 +21,9 @@ internal static class SshTestServer
     /// <summary>Même machine et même compte, mais SFTP qui refuse tout renommage.</summary>
     public static int NoRenamePort => int.Parse(Read("QUAI_TEST_SSH_NO_RENAME_PORT") ?? "0");
 
+    /// <summary>Même machine et même compte, mais SFTP qui ouvre les fichiers et refuse ce qu'on y écrit.</summary>
+    public static int NoWritePort => int.Parse(Read("QUAI_TEST_SSH_NO_WRITE_PORT") ?? "0");
+
     /// <summary>Second groupe du compte de test.</summary>
     public static string SharedGroup => Read("QUAI_TEST_SSH_GROUP") ?? string.Empty;
 

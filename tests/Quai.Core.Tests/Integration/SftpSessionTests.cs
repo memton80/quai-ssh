@@ -1,3 +1,4 @@
+using Quai.Core.Models;
 using Quai.Core.Sftp;
 using Quai.Core.Ssh;
 using Quai.Core.Tests.Support;
@@ -47,14 +48,19 @@ public sealed class SftpSessionTests : IAsyncLifetime
         _local.Dispose();
     }
 
-    private Task<ISftpSession> OpenAsync(int? port = null)
+    private Task<ISftpSession> OpenAsync(int? port = null) => new SshSessionFactory(Connector()).OpenSftpAsync(Profile(port), Token);
+
+    private SshConnector Connector()
     {
         var prompts = new ScriptedPrompts();
-        var factory = new SshSessionFactory(
-            new SshConnector(new KnownHostsStore(_local.File("known_hosts")), new InMemorySecretStore(), prompts, prompts));
+        return new SshConnector(new KnownHostsStore(_local.File("known_hosts")), new InMemorySecretStore(), prompts, prompts);
+    }
+
+    private static ConnectionProfile Profile(int? port)
+    {
         var profile = SshTestServer.KeyProfile(SshTestServer.KeyFile);
         profile.Port = port ?? profile.Port;
-        return factory.OpenSftpAsync(profile, Token);
+        return profile;
     }
 
     private string Remote(string name) => RemotePath.Combine(_remoteRoot, name);
@@ -355,22 +361,68 @@ public sealed class SftpSessionTests : IAsyncLifetime
     [Theory]
     [InlineData("autre-proprietaire.conf", "root:{0} 664")]
     [InlineData("autre-groupe.conf", "{1}:root 640")]
-    public async Task A_file_whose_owner_or_group_cannot_be_kept_is_updated_in_place(string name, string rights)
+    [InlineData("monte.conf", "{1}:{1} 644")]
+    public async Task A_file_that_cannot_be_replaced_by_an_equal_is_updated_in_place(string name, string rights)
     {
-        // Le remplacer changerait son propriétaire ou son groupe : un serveur web pourrait ne plus pouvoir le lire.
+        // Les deux premiers changeraient de propriétaire ou de groupe : un serveur web pourrait ne plus pouvoir les lire.
+        // Le troisième est monté seul dans un conteneur : le système permet de l'écrire, pas de le remplacer.
         SshTestServer.SkipUnlessAvailable();
         var folder = RemotePath.Combine(_session.HomeDirectory, "droits");
         var expected = string.Format(rights, SshTestServer.SharedGroup, SshTestServer.User);
         var before = await RunRemoteAsync($"stat -c '%U:%G %a' '{folder}/{name}'");
         Assert.True(before == expected, $"Fichier de départ inattendu ({before}) : relancer tests/integration/start-sshd.sh.");
-        var names = await RunRemoteAsync($"ls -A '{folder}'");
+        var names = await RunRemoteAsync($"ls -Ai '{folder}'");
         var content = Guid.NewGuid().ToString("N");
 
         await _engine.UploadAsync(LocalFile(name, content), folder, overwrite: true, null, Token);
 
         Assert.Equal(content, await RunRemoteAsync($"cat '{folder}/{name}'"));
         Assert.Equal(expected, await RunRemoteAsync($"stat -c '%U:%G %a' '{folder}/{name}'"));
-        Assert.Equal(names, await RunRemoteAsync($"ls -A '{folder}'"));
+        Assert.Equal(names, await RunRemoteAsync($"ls -Ai '{folder}'"));
+    }
+
+    [Fact]
+    public async Task A_running_program_is_replaced_like_any_other_file()
+    {
+        // Linux refuse d'écrire dans un programme en cours d'exécution, mais laisse un autre fichier prendre sa place.
+        SshTestServer.SkipUnlessAvailable();
+        var program = Remote("serveur");
+        await RunRemoteAsync($"cp /bin/sleep '{program}' && chmod 750 '{program}'");
+        var process = await RunRemoteAsync(
+            $"'{program}' 60 </dev/null >/dev/null 2>&1 & until readlink /proc/$!/exe | grep -q '/serveur$'; do sleep 0.05; done; echo $!");
+
+        await _engine.UploadAsync(LocalFile("serveur", "nouvelle version"), _remoteRoot, overwrite: true, null, Token);
+
+        // « kill » réussit : le programme lancé auparavant tournait toujours.
+        Assert.Equal("nouvelle version\n750", await RunRemoteAsync($"kill {process} && cat '{program}' && echo && stat -c %a '{program}'"));
+    }
+
+    [Fact]
+    public async Task A_server_that_refuses_the_new_content_keeps_the_original()
+    {
+        // Quota atteint, taille limitée : le fichier s'ouvre, puis son contenu est refusé. Réessayer sur place viderait l'original.
+        SshTestServer.SkipUnlessAvailable();
+        await using var full = await OpenAsync(SshTestServer.NoWritePort);
+        await _engine.UploadAsync(LocalFile("base.db", "ORIGINAL"), _remoteRoot, overwrite: true, null, Token);
+
+        await Assert.ThrowsAnyAsync<SftpException>(
+            () => new SftpTransferEngine(full).UploadAsync(LocalFile("base.db", "nouveau"), _remoteRoot, overwrite: true, null, Token));
+
+        await AssertOnlyFileAsync("base.db", "ORIGINAL");
+    }
+
+    [Fact]
+    public async Task A_folder_is_never_replaced_by_a_file_of_the_same_name()
+    {
+        // Sans « posix-rename », prendre la place d'un dossier serait possible en l'écartant d'abord.
+        SshTestServer.SkipUnlessAvailable();
+        await using var basic = await OpenAsync(SshTestServer.BasicPort);
+        await RunRemoteAsync($"mkdir '{Remote("site")}' && echo contenu > '{Remote("site/index.html")}'");
+
+        await Assert.ThrowsAnyAsync<SftpException>(
+            () => new SftpTransferEngine(basic).UploadAsync(LocalFile("site", "un fichier"), _remoteRoot, overwrite: true, null, Token));
+
+        Assert.Equal("site\ncontenu", await RunRemoteAsync($"ls -A '{_remoteRoot}' && cat '{Remote("site/index.html")}'"));
     }
 
     [Fact]
@@ -431,6 +483,23 @@ public sealed class SftpSessionTests : IAsyncLifetime
         // Un autre fichier a pris sa place : l'original n'a pas été réécrit, donc jamais exposé à une coupure.
         await AssertOnlyFileAsync("fichier.txt", "v2");
         Assert.NotEqual(original, await RunRemoteAsync($"stat -c %i '{Remote("fichier.txt")}'"));
+    }
+
+    [Fact]
+    public async Task The_original_comes_back_when_the_new_file_cannot_take_its_place()
+    {
+        // Sans « posix-rename », l'original s'écarte le temps d'un renommage ; ici, c'est ensuite celui du nouveau qui est refusé.
+        SshTestServer.SkipUnlessAvailable();
+        await _engine.UploadAsync(LocalFile("fichier.txt", "ORIGINAL"), _remoteRoot, overwrite: true, null, Token);
+        var original = await RunRemoteAsync($"ls -Ai '{_remoteRoot}'");
+        using var basic = await Connector().ConnectAsync(Profile(SshTestServer.BasicPort), info => new Renci.SshNet.SftpClient(info), Token);
+        await using var content = File.OpenRead(LocalFile("fichier.txt", "nouveau"));
+
+        await new SshFileReplacer(HeldPartialClient.Wrap(basic)).ReplaceAsync(content, Remote("fichier.txt"), DateTime.UtcNow, null, Token);
+
+        // Revenu, puis mis à jour sur place : le même fichier, et lui seul.
+        Assert.Equal(original, await RunRemoteAsync($"ls -Ai '{_remoteRoot}'"));
+        await AssertOnlyFileAsync("fichier.txt", "nouveau");
     }
 
     [Fact]
