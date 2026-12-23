@@ -79,14 +79,12 @@ public sealed class JsonSettingsService : ISettingsService
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// Rien n'a changé si le fichier serait le même. Pas de comparaison champ par champ : un réglage oublié n'y serait
+    /// jamais enregistré, sans que rien ne le signale.
+    /// </summary>
     private static bool Same(AppSettings a, AppSettings b) =>
-        a.Theme == b.Theme
-        && a.TerminalFontSize == b.TerminalFontSize
-        && a.TerminalFluentBackground == b.TerminalFluentBackground
-        && a.CheckForUpdates == b.CheckForUpdates
-        && a.KeepAliveSeconds == b.KeepAliveSeconds
-        && a.AutoReconnect == b.AutoReconnect
-        && string.Equals(a.TerminalFontFamily, b.TerminalFontFamily, StringComparison.Ordinal);
+        JsonSerializer.Serialize(a, QuaiJsonContext.Default.AppSettings) == JsonSerializer.Serialize(b, QuaiJsonContext.Default.AppSettings);
 
     private AppSettings Load()
     {
