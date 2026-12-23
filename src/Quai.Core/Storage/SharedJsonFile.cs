@@ -13,7 +13,10 @@ internal sealed class SharedJsonFile<T>(string path, JsonTypeInfo<T> typeInfo, I
     where T : class, new()
 {
     private T? _content;
-    private FileStamp? _seen;
+
+    // Le fichier tel que cette fenêtre l'a lu ou écrit. Comparé en entier (quelques Ko) : sa date ne suffit pas, elle avance par
+    // pas de 16 ms sous Windows.
+    private byte[] _seen = [];
 
     /// <summary>Augmente chaque fois que le contenu change, ici ou dans une autre fenêtre (constaté à la lecture).</summary>
     public int Revision { get; private set; }
@@ -24,16 +27,16 @@ internal sealed class SharedJsonFile<T>(string path, JsonTypeInfo<T> typeInfo, I
     /// </summary>
     public T Read()
     {
-        var current = JsonFile.StampOf(path);
-        if (_content is not null && (current is null || current == _seen))
-        {
-            return _content;
-        }
-
         try
         {
-            _content = JsonFile.Read(path, typeInfo) ?? new T();
-            _seen = current;
+            var current = JsonFile.Read(path);
+            if (_content is not null && (current is null || current.AsSpan().SequenceEqual(_seen)))
+            {
+                return _content;
+            }
+
+            _seen = current ?? [];
+            _content = current is null ? new T() : Parse(current);
             Revision++;
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
@@ -47,7 +50,6 @@ internal sealed class SharedJsonFile<T>(string path, JsonTypeInfo<T> typeInfo, I
             else
             {
                 logger.LogWarning("{File} abîmé pendant que Quai tourne : contenu en mémoire conservé", Path.GetFileName(path));
-                _seen = current;
             }
         }
         catch (Exception ex) when (_content is not null && ex is IOException or UnauthorizedAccessException)
@@ -66,4 +68,7 @@ internal sealed class SharedJsonFile<T>(string path, JsonTypeInfo<T> typeInfo, I
         Revision++;
         _seen = JsonFile.Write(path, content, typeInfo);
     }
+
+    /// <remarks>Par un flux, qui accepte un fichier enregistré « UTF-8 avec BOM » par un éditeur.</remarks>
+    private T Parse(byte[] json) => JsonSerializer.Deserialize(new MemoryStream(json), typeInfo) ?? new T();
 }

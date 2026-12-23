@@ -125,6 +125,17 @@ public class JsonConnectionRepositoryTests
     }
 
     [Fact]
+    public void A_book_saved_with_a_byte_order_mark_by_an_editor_is_still_read()
+    {
+        using var temp = new TempDirectory();
+        var path = temp.File("connections.json");
+        new JsonConnectionRepository(path).Save(Sample());
+        File.WriteAllText(path, File.ReadAllText(path), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+        Assert.Equal("Serveur web", Assert.Single(new JsonConnectionRepository(path).GetAll()).Name);
+    }
+
+    [Fact]
     public void The_file_is_readable_json_without_any_secret_field()
     {
         using var temp = new TempDirectory();

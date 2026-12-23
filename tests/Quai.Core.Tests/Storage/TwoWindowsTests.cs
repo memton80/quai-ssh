@@ -135,6 +135,38 @@ public sealed class TwoWindowsTests : IDisposable
         Assert.Equal((AppTheme.Dark, 18), (first.Current.Theme, first.Current.TerminalFontSize));
     }
 
+    [Fact]
+    public void Two_saves_with_the_same_date_and_size_are_told_apart()
+    {
+        // La date des fichiers avance par pas (16 ms sous Windows) : elle ne suffit pas à voir deux enregistrements rapprochés.
+        var path = _temp.File("settings.json");
+        var (first, second) = (new JsonSettingsService(path), new JsonSettingsService(path));
+        first.Update(s => s.TerminalFontSize = 14);
+        var date = File.GetLastWriteTimeUtc(path);
+
+        second.Update(s => s.TerminalFontSize = 18);
+        File.SetLastWriteTimeUtc(path, date);
+
+        Assert.Equal(18, first.Current.TerminalFontSize);
+    }
+
+    [Fact]
+    public void A_setting_already_chosen_in_one_window_still_applies_when_chosen_in_the_other()
+    {
+        // Seconde fenêtre encore en thème clair : y choisir « sombre » doit l'assombrir, même si le fichier le dit déjà.
+        var path = _temp.File("settings.json");
+        var (first, second) = (new JsonSettingsService(path), new JsonSettingsService(path));
+        Assert.Equal(first.Current.Theme, second.Current.Theme);
+        first.Update(s => s.Theme = AppTheme.Dark);
+        var applied = 0;
+        second.Changed += (_, _) => applied++;
+
+        second.Update(s => s.Theme = AppTheme.Dark);
+        second.Update(s => s.Theme = AppTheme.Dark);
+
+        Assert.Equal(1, applied);
+    }
+
     // ---- Retour dans une fenêtre ---------------------------------------------------------------------
 
     [Fact]

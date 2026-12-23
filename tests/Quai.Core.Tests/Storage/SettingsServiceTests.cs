@@ -51,6 +51,19 @@ public class SettingsServiceTests
     }
 
     [Fact]
+    public void Choosing_the_current_value_again_is_not_announced()
+    {
+        using var temp = new TempDirectory();
+        var service = new JsonSettingsService(temp.File("settings.json"));
+        var notifications = 0;
+        service.Changed += (_, _) => notifications++;
+
+        service.Update(s => s.Theme = AppTheme.System);
+
+        Assert.Equal(0, notifications);
+    }
+
+    [Fact]
     public void Updates_are_persisted_and_announced_once()
     {
         using var temp = new TempDirectory();

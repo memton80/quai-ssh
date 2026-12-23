@@ -24,6 +24,9 @@ public sealed class JsonSettingsService : ISettingsService
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
 
+    // Révision que cette fenêtre applique : celle de sa première lecture, puis de sa dernière annonce.
+    private int? _applied;
+
     public JsonSettingsService(AppPaths paths, ILogger<JsonSettingsService>? logger = null)
         : this(paths.SettingsFile, logger)
     {
@@ -58,20 +61,26 @@ public sealed class JsonSettingsService : ISettingsService
             var updated = current.Clone();
             change(updated);
             updated.Normalize();
-            if (Same(current, updated))
+            if (!Same(current, updated))
+            {
+                try
+                {
+                    _file.Write(updated);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Le réglage reste appliqué pour cette session même s'il n'a pas pu être enregistré.
+                    _logger.LogWarning(ex, "Enregistrement des réglages impossible");
+                }
+            }
+
+            // Déjà dans le fichier ne veut pas dire déjà appliqué ici : une autre fenêtre a pu faire le même choix avant.
+            if (_file.Revision == _applied)
             {
                 return;
             }
 
-            try
-            {
-                _file.Write(updated);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Le réglage reste appliqué pour cette session même s'il n'a pas pu être enregistré.
-                _logger.LogWarning(ex, "Enregistrement des réglages impossible");
-            }
+            _applied = _file.Revision;
         }
 
         Changed?.Invoke(this, EventArgs.Empty);
@@ -97,6 +106,7 @@ public sealed class JsonSettingsService : ISettingsService
             settings = new AppSettings();
         }
 
+        _applied ??= _file.Revision;
         settings.Normalize();
         return settings;
     }
