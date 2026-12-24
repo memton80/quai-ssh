@@ -64,15 +64,29 @@
                     SelectionMode="Single">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="vm:NewsVersionViewModel">
-                            <Grid Padding="0,8" ColumnSpacing="8">
+                            <Grid
+                                Padding="0,8"
+                                ColumnSpacing="8"
+                                RowSpacing="2">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="2">
-                                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Version}" />
-                                    <TextBlock Style="{StaticResource SecondaryCaptionStyle}" Text="{x:Bind Title}" />
-                                </StackPanel>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    Text="{x:Bind Version}" />
+
+                                <!-- Sur toute la largeur : la pastille ne partage que la ligne du numéro. -->
+                                <TextBlock
+                                    Grid.Row="1"
+                                    Grid.ColumnSpan="2"
+                                    Style="{StaticResource SecondaryCaptionStyle}"
+                                    Text="{x:Bind Title}" />
 
                                 <!-- « Installée » -->
                                 <Border

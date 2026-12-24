@@ -235,7 +235,7 @@ internal sealed class SmokeFileLauncher : IFileLauncher
 /// <summary>Source de releases et de notes du test de fumée : aucune requête réseau.</summary>
 internal sealed class SmokeReleaseSource : IReleaseSource, IReleaseNotesSource
 {
-    public const string NotesTitle = "Version de démonstration";
+    public const string NotesTitle = "Une démonstration au titre long";
 
     /// <summary>Un exemplaire de chaque élément que la page « Nouveautés » sait afficher (cinq).</summary>
     public const string Notes = $"""
