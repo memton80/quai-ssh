@@ -72,6 +72,9 @@ public sealed partial class UpdateBannerViewModel : ObservableObject
     [ObservableProperty]
     public partial bool HasFailed { get; set; }
 
+    /// <summary>Version proposée par le bandeau, ou <c>null</c> si Quai est à jour (ou n'a pas pu vérifier).</summary>
+    public AvailableUpdate? Available => _update;
+
     /// <summary>Page de la release sur GitHub (notes de version, téléchargements).</summary>
     public Uri? ReleasePage => _update?.ReleasePage;
 

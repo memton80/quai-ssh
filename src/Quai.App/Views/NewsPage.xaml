@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Quai.App.Views.NewsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:l="using:Quai.App.Localization"
+    xmlns:ui="using:Quai.App"
+    xmlns:vm="using:Quai.Core.ViewModels">
+
+    <UserControl.Resources>
+        <!-- Styles des éléments créés par NewsPage.xaml.cs (paragraphe, rubrique, changement, remarque). -->
+        <Style
+            x:Key="NoteTextStyle"
+            BasedOn="{StaticResource BodyTextBlockStyle}"
+            TargetType="TextBlock">
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="IsTextSelectionEnabled" Value="True" />
+            <Setter Property="MaxWidth" Value="620" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style
+            x:Key="NoteSubjectStyle"
+            BasedOn="{StaticResource NoteTextStyle}"
+            TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style x:Key="NoteGlyphStyle" TargetType="FontIcon">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+        </Style>
+        <Style x:Key="NoteRemarkStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource SystemFillColorAttentionBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{StaticResource ControlCornerRadius}" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Margin" Value="0,12,0,0" />
+            <Setter Property="Padding" Value="12" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Padding="{StaticResource PagePadding}" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Style="{StaticResource PageTitleStyle}" Text="{l:Str Key=News_Title}" />
+
+        <!-- Mêmes proportions que la page Connexions. -->
+        <Grid Grid.Row="1" ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="276" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Versions -->
+            <Border Padding="4" Style="{StaticResource CardBorderStyle}">
+                <ListView
+                    x:Name="VersionList"
+                    AutomationProperties.Name="{l:Str Key=News_ListLabel}"
+                    ItemsSource="{x:Bind ViewModel.Versions}"
+                    SelectedItem="{x:Bind ViewModel.SelectedVersion, Mode=TwoWay}"
+                    SelectionMode="Single">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="vm:NewsVersionViewModel">
+                            <Grid
+                                Padding="0,8"
+                                ColumnSpacing="8"
+                                RowSpacing="2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    Text="{x:Bind Version}" />
+
+                                <!-- Sur toute la largeur : la pastille ne partage que la ligne du numéro. -->
+                                <TextBlock
+                                    Grid.Row="1"
+                                    Grid.ColumnSpan="2"
+                                    Style="{StaticResource SecondaryCaptionStyle}"
+                                    Text="{x:Bind Title}" />
+
+                                <!-- « Installée » -->
+                                <Border
+                                    Grid.Column="1"
+                                    VerticalAlignment="Top"
+                                    Style="{StaticResource TagChipStyle}"
+                                    Visibility="{x:Bind ui:UiHelpers.VisibleIf(IsInstalled)}">
+                                    <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind Badge}" />
+                                </Border>
+
+                                <!-- « Disponible » -->
+                                <Border
+                                    Grid.Column="1"
+                                    VerticalAlignment="Top"
+                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                                    Style="{StaticResource TagChipStyle}"
+                                    Visibility="{x:Bind ui:UiHelpers.VisibleIf(IsAvailable)}">
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind Badge}" />
+                                </Border>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Border>
+
+            <!-- Détail de la version choisie -->
+            <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}">
+                <ScrollViewer x:Name="DetailScroller" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Padding="24,16,24,24">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                x:Name="VersionHeading"
+                                VerticalAlignment="Center"
+                                AutomationProperties.HeadingLevel="Level2"
+                                Style="{StaticResource SubtitleTextBlockStyle}"
+                                TextWrapping="Wrap" />
+                            <HyperlinkButton
+                                Grid.Column="1"
+                                VerticalAlignment="Top"
+                                Click="OnViewOnGitHubClick">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Text="{l:Str Key=News_ViewOnGitHub}" />
+                                    <FontIcon FontSize="12" Glyph="&#xE8A7;" />
+                                </StackPanel>
+                            </HyperlinkButton>
+                        </Grid>
+                        <TextBlock
+                            x:Name="VersionDate"
+                            Margin="0,0,0,12"
+                            Style="{StaticResource SecondaryCaptionStyle}" />
+                        <StackPanel x:Name="BlockList" Spacing="8" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

@@ -16,6 +16,7 @@
     <!-- Terminal local : ConPTY hors boîte de Windows Terminal (conpty.dll + OpenConsole.exe), voir docs/DECISIONS.md. -->
     <PackageVersion Include="Porta.Pty" Version="2.2.4" />
     <PackageVersion Include="Semver" Version="3.0.0" />
+    <PackageVersion Include="Markdig" Version="1.6.0" />
     <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.15" />
     <!-- Quai.App -->

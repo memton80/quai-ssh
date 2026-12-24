@@ -54,12 +54,18 @@
                     Content="{x:Bind Updates.ActionText, Mode=OneWay}"
                     IsEnabled="{x:Bind Updates.IsActionEnabled, Mode=OneWay}" />
             </InfoBar.ActionButton>
-            <ProgressBar
-                Margin="0,0,0,12"
-                AutomationProperties.Name="{l:Str Key=Update_ProgressName}"
-                Maximum="100"
-                Visibility="{x:Bind ui:UiHelpers.VisibleIf(Updates.IsDownloading), Mode=OneWay}"
-                Value="{x:Bind Updates.Progress, Mode=OneWay}" />
+            <StackPanel>
+                <HyperlinkButton
+                    Margin="-12,-8,0,8"
+                    Click="OnSeeNewsClick"
+                    Content="{l:Str Key=Update_SeeNews}" />
+                <ProgressBar
+                    Margin="0,0,0,12"
+                    AutomationProperties.Name="{l:Str Key=Update_ProgressName}"
+                    Maximum="100"
+                    Visibility="{x:Bind ui:UiHelpers.VisibleIf(Updates.IsDownloading), Mode=OneWay}"
+                    Value="{x:Bind Updates.Progress, Mode=OneWay}" />
+            </StackPanel>
         </InfoBar>
 
         <NavigationView
@@ -95,8 +101,26 @@
                 </NavigationViewItem>
             </NavigationView.MenuItems>
 
-            <!-- Au-dessus de « Réglages » : ouvre un formulaire, sans changer de page. -->
             <NavigationView.FooterMenuItems>
+                <!-- Notes de version ; un point après une mise à jour, jusqu'à l'ouverture de la page. -->
+                <NavigationViewItem
+                    AutomationProperties.Name="{x:Bind ui:UiHelpers.NewsName(News.HasUnread), Mode=OneWay}"
+                    Content="{l:Str Key=Nav_News}"
+                    Tag="news">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE789;" />
+                    </NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge>
+                        <!-- 8 px, contre l'icône : le point par défaut (4 px, dans l'angle) passe inaperçu. -->
+                        <InfoBadge
+                            MinWidth="8"
+                            MinHeight="8"
+                            Margin="0,4,4,0"
+                            Visibility="{x:Bind ui:UiHelpers.VisibleIf(News.HasUnread), Mode=OneWay}" />
+                    </NavigationViewItem.InfoBadge>
+                </NavigationViewItem>
+
+                <!-- Au-dessus de « Réglages » : ouvre un formulaire, sans changer de page. -->
                 <NavigationViewItem
                     Content="{l:Str Key=Nav_Feedback}"
                     SelectsOnInvoked="False"

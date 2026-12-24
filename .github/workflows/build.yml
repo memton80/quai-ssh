@@ -10,6 +10,7 @@ on:
       - 'tests/**'
       - 'Quai.sln'
       - 'Directory.*'
+      - 'CHANGELOG.md'
       - 'global.json'
       - 'installer/**'
       - '.github/workflows/build.yml'
@@ -19,6 +20,7 @@ on:
       - 'tests/**'
       - 'Quai.sln'
       - 'Directory.*'
+      - 'CHANGELOG.md'
       - 'global.json'
       - 'installer/**'
       - '.github/workflows/build.yml'
@@ -148,7 +150,7 @@ jobs:
           Get-ChildItem $dir | Sort-Object Name | Format-Table Name, Length -AutoSize | Out-String -Width 200
           $required = @(
             'Quai.exe', 'Quai.dll', 'Quai.Core.dll', 'Quai.pri', 'Microsoft.WinUI.dll', 'Renci.SshNet.dll', 'System.IO.Ports.dll',
-            'Microsoft.Terminal.Control.dll', 'Assets/Quai.ico', 'Assets/AppIcon.png', 'Assets/Licenses/Windows-Terminal-LICENSE.txt',
+            'Microsoft.Terminal.Control.dll', 'Assets/Quai.ico', 'Assets/AppIcon.png', 'Assets/Licenses/Windows-Terminal-LICENSE.txt', 'Assets/Licenses/Markdig-LICENSE.txt', 'Markdig.dll',
             'fr-FR/Microsoft.ui.xaml.dll.mui', 'en-US/Microsoft.ui.xaml.dll.mui',
             'Porta.Pty.dll', 'conpty.dll', '${{ matrix.platform }}/OpenConsole.exe')
           # Terminal local : une application x64 embarque aussi l'hôte ARM64 (lancé par conpty.dll sur un PC ARM).

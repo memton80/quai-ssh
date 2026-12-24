@@ -51,7 +51,7 @@ Se connecter à un serveur ne devrait pas demander trois logiciels et un post-it
 
 - Vos mots de passe sont rangés dans le **coffre de Windows**, jamais dans un fichier.
 - Quai SSH vérifie l'identité de chaque serveur et vous **prévient** si elle change.
-- **Aucune publicité, aucun pistage, aucun compte à créer.** Quai SSH ne parle qu'à vos serveurs, et à GitHub pour savoir s'il existe une nouvelle version (désactivable).
+- **Aucune publicité, aucun pistage, aucun compte à créer.** Quai SSH ne parle qu'à vos serveurs, et à GitHub pour savoir s'il existe une nouvelle version et ce qu'elle apporte (désactivable).
 
 ![L'explorateur de fichiers de Quai SSH : votre PC à gauche, le serveur à droite](docs/images/fichiers.png)
 
@@ -74,6 +74,7 @@ Vous jonglez entre PuTTY, WinSCP, MobaXterm ou Termius ? Quai SSH réunit l'esse
 ## En savoir plus
 
 - [Le guide complet](docs/GUIDE.md) : toutes les fonctionnalités, les raccourcis clavier, où sont vos données, les limites actuelles.
+- [Les nouveautés de chaque version](CHANGELOG.md) : aussi dans l'application, page « Nouveautés ».
 - [Pour les développeurs](docs/DEVELOPPEMENT.md) : organisation du code, tests, compilation, publication.
 - Une idée, un bug ? [Ouvrez un ticket](https://github.com/memton80/quai-ssh/issues).
 

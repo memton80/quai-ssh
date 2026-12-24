@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Quai.Core.Local;
 using Quai.Core.Localization;
+using Quai.Core.ReleaseNotes;
 using Quai.Core.Security;
 using Quai.Core.Serial;
 using Quai.Core.Sftp;
@@ -105,24 +106,35 @@ internal static class AppServices
         services.AddSingleton<SnippetsViewModel>();
         services.AddSingleton<AppShutdown>();
 
-        // Mises à jour : une requête à l'API publique de GitHub, puis, sur demande, le téléchargement de l'installateur
-        // (les tests de fumée n'accèdent pas au réseau).
+        // Mises à jour : une requête à l'API publique de GitHub (et une seconde pour les notes, s'il y a une nouvelle
+        // version), puis, sur demande, le téléchargement de l'installateur (les tests de fumée n'accèdent pas au réseau).
         var installerName = UpdateChecker.InstallerNameFor(RuntimeInformation.ProcessArchitecture);
         if (updateTestInstaller is not null)
         {
             var (source, downloader) = SmokeUpdate.Create(updateTestInstaller, installerName);
             services.AddSingleton(source);
             services.AddSingleton(downloader);
+            services.AddSingleton<IReleaseNotesSource>(new SmokeReleaseSource());
+        }
+        else if (smokeTest)
+        {
+            var source = new SmokeReleaseSource();
+            services.AddSingleton<IReleaseSource>(source);
+            services.AddSingleton<IReleaseNotesSource>(source);
+            services.AddSingleton(_ => new UpdateDownloader());
         }
         else
         {
-            services.AddSingleton<IReleaseSource>(smokeTest ? new SmokeReleaseSource() : new GitHubReleaseSource());
+            var source = new GitHubReleaseSource();
+            services.AddSingleton<IReleaseSource>(source);
+            services.AddSingleton<IReleaseNotesSource>(source);
             services.AddSingleton(_ => new UpdateDownloader());
         }
 
         services.AddSingleton(provider => new UpdateChecker(provider.GetRequiredService<IReleaseSource>(), AppInfo.Version, installerName));
         services.AddSingleton<IUpdateInstaller, UpdateInstaller>();
         services.AddSingleton<UpdateBannerViewModel>();
+        services.AddSingleton<NewsViewModel>();
 
         // Diagnostic local : blocages de l'interface dans le journal.
         services.AddSingleton<UiStallMonitor>();

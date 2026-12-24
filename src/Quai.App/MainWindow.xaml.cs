@@ -9,6 +9,7 @@ using Quai.App.Terminal;
 using Quai.App.Views;
 using Quai.Core;
 using Quai.Core.Services;
+using Quai.Core.Updates;
 using Quai.Core.ViewModels;
 using Windows.Foundation;
 using Windows.Graphics;
@@ -22,13 +23,14 @@ public sealed partial class MainWindow : Window
     public const string TerminalsTag = "terminals";
     public const string SftpTag = "sftp";
     public const string SnippetsTag = "snippets";
+    public const string NewsTag = "news";
     public const string SettingsTag = "settings";
 
     /// <summary>Bouton « Idée ou bug » (pas une page : il ouvre un formulaire).</summary>
     public const string FeedbackTag = "feedback";
 
     /// <summary>Toutes les pages, dans l'ordre de la navigation.</summary>
-    public static readonly IReadOnlyList<string> PageTags = [ConnectionsTag, TerminalsTag, SftpTag, SnippetsTag, SettingsTag];
+    public static readonly IReadOnlyList<string> PageTags = [ConnectionsTag, TerminalsTag, SftpTag, SnippetsTag, NewsTag, SettingsTag];
 
     // Largeur à partir de laquelle le volet est posé à côté du contenu (ExpandedModeThresholdWidth du XAML).
     private const double ExpandedModeThreshold = 1400;
@@ -51,6 +53,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         Updates = App.Current.Services.GetRequiredService<UpdateBannerViewModel>();
+        News = App.Current.Services.GetRequiredService<NewsViewModel>();
         _logger = App.Current.Services.GetRequiredService<ILogger<MainWindow>>();
         InitializeComponent();
 
@@ -114,6 +117,9 @@ public sealed partial class MainWindow : Window
     /// <summary>Bandeau « nouvelle version disponible ».</summary>
     public UpdateBannerViewModel Updates { get; }
 
+    /// <summary>Page « Nouveautés » (son entrée du volet porte un point après une mise à jour).</summary>
+    public NewsViewModel News { get; }
+
     /// <summary>
     /// Test de fumée : volet posé à côté du contenu (comme en plein écran), replié puis redéplié ; le mode d'affichage
     /// d'origine est rétabli par <see cref="RestorePaneForTest"/>.
@@ -130,6 +136,9 @@ public sealed partial class MainWindow : Window
         NavView.IsPaneOpen = true;
         await Task.Delay(1000);
     }
+
+    /// <summary>Test de fumée : volet déplié ou replié, dans le mode d'affichage du moment.</summary>
+    internal void SetPaneOpenForTest(bool open) => NavView.IsPaneOpen = open;
 
     internal void RestorePaneForTest()
     {
@@ -151,7 +160,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        foreach (var item in NavView.MenuItems.OfType<NavigationViewItem>())
+        foreach (var item in NavView.MenuItems.Concat(NavView.FooterMenuItems).OfType<NavigationViewItem>())
         {
             if (item.Tag as string == tag)
             {
@@ -218,6 +227,11 @@ public sealed partial class MainWindow : Window
         foreach (var (key, element) in _pages)
         {
             element.Visibility = key == tag ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        if (tag == NewsTag)
+        {
+            News.MarkSeen();
         }
     }
 
@@ -302,6 +316,26 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnSeeNewsClick(object sender, RoutedEventArgs e) => ShowAvailableNews();
+
+    /// <summary>« Voir les nouveautés » du bandeau ; si ses notes n'ont pas pu être lues, la page de la release dans le navigateur.</summary>
+    internal void ShowAvailableNews()
+    {
+        if (Updates.Available is not { } update)
+        {
+            return;
+        }
+
+        if (News.Show(update.Version))
+        {
+            NavigateTo(NewsTag);
+        }
+        else
+        {
+            App.Current.Services.GetRequiredService<IUpdateInstaller>().OpenReleasePage(update.ReleasePage);
+        }
+    }
+
     private void SetPaneOverlay(bool value)
     {
         _paneOverlay = value;
@@ -322,6 +356,7 @@ public sealed partial class MainWindow : Window
         TerminalsTag => new TerminalsPage(),
         SftpTag => new SftpPage(),
         SnippetsTag => new SnippetsPage(),
+        NewsTag => new NewsPage(),
         SettingsTag => new SettingsPage(),
         _ => throw new ArgumentOutOfRangeException(nameof(tag), tag, "Page inconnue."),
     };

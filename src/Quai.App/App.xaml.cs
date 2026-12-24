@@ -74,7 +74,8 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         _logger.LogInformation("Démarrage de Quai {Version}", typeof(App).Assembly.GetName().Version);
-        if (Environment.GetCommandLineArgs().Contains(AfterUpdateSwitch, StringComparer.OrdinalIgnoreCase))
+        var afterUpdate = Environment.GetCommandLineArgs().Contains(AfterUpdateSwitch, StringComparer.OrdinalIgnoreCase);
+        if (afterUpdate)
         {
             // Relancé par l'installateur au bout du bouton « Mettre à jour » (installer/Quai.iss).
             _logger.LogInformation("Démarrage juste après une mise à jour (relancé par l'installateur)");
@@ -107,6 +108,7 @@ public partial class App : Application
         else
         {
             Services.GetRequiredService<UiStallMonitor>().Start(MainWindow.DispatcherQueue);
+            Services.GetRequiredService<NewsViewModel>().Start(afterUpdate);
             _ = CheckForUpdatesAsync();
         }
     }
@@ -115,7 +117,12 @@ public partial class App : Application
     private async Task CheckForUpdatesAsync()
     {
         await Task.Delay(TimeSpan.FromSeconds(3));
-        await Services.GetRequiredService<UpdateBannerViewModel>().CheckAsync();
+        var updates = Services.GetRequiredService<UpdateBannerViewModel>();
+        await updates.CheckAsync();
+        if (updates.Available is { } update)
+        {
+            await Services.GetRequiredService<NewsViewModel>().LoadAvailableAsync(update);
+        }
     }
 
     private void TrySetLanguage(string language)

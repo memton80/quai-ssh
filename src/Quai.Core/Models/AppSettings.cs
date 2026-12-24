@@ -53,6 +53,12 @@ public sealed class AppSettings
     /// <summary>Au démarrage, demander à GitHub si une version plus récente est publiée.</summary>
     public bool CheckForUpdates { get; set; } = true;
 
+    /// <summary>
+    /// Dernière version dont la page « Nouveautés » a été vue (« 1.2.7 ») : une version plus récente y met un point.
+    /// Vide tant que Quai n'a pas encore démarré avec cette page.
+    /// </summary>
+    public string LastSeenNotes { get; set; } = string.Empty;
+
     public AppSettings Clone() => (AppSettings)MemberwiseClone();
 
     /// <summary>Ramène les valeurs dans leurs bornes (fichier modifié à la main, ancienne version…).</summary>
@@ -67,6 +73,7 @@ public sealed class AppSettings
             ? DefaultTerminalFontFamily
             : TerminalFontFamily.Trim();
         LocalShell = LocalShell?.Trim() ?? string.Empty;
+        LastSeenNotes = LastSeenNotes?.Trim() ?? string.Empty;
         TerminalFontSize = Math.Clamp(TerminalFontSize, MinTerminalFontSize, MaxTerminalFontSize);
         KeepAliveSeconds = KeepAliveSeconds <= 0 ? 0 : Math.Clamp(KeepAliveSeconds, MinKeepAliveSeconds, MaxKeepAliveSeconds);
     }
