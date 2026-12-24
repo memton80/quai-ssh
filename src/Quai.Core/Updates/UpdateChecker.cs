@@ -7,8 +7,9 @@ namespace Quai.Core.Updates;
 public sealed record UpdatePackage(string FileName, Uri DownloadUrl, long Size, string Sha256);
 
 /// <summary>Version plus récente que celle en cours d'exécution.</summary>
+/// <param name="Tag">Étiquette de la release (« v1.2.0 »).</param>
 /// <param name="Installer">Installateur pour cette architecture, ou <c>null</c> s'il manque (ou sans empreinte) : la page de la release reste proposée.</param>
-public sealed record AvailableUpdate(string Version, Uri ReleasePage, UpdatePackage? Installer = null);
+public sealed record AvailableUpdate(string Version, string Tag, Uri ReleasePage, UpdatePackage? Installer = null);
 
 /// <summary>Compare la dernière release publiée à la version en cours (règles SemVer : 1.2.0-ci.4 &lt; 1.2.0).</summary>
 public sealed class UpdateChecker
@@ -50,7 +51,7 @@ public sealed class UpdateChecker
             return null;
         }
 
-        return new AvailableUpdate(latest.ToString(), GitHubReleaseSource.ReleasePage(tag), FindInstaller(release, tag));
+        return new AvailableUpdate(latest.ToString(), tag, GitHubReleaseSource.ReleasePage(tag), FindInstaller(release, tag));
     }
 
     /// <summary>
