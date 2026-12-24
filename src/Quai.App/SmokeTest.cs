@@ -872,6 +872,11 @@ internal static class SmokeTest
         news.HasUnread = true;
         await Task.Delay(300);
         await CaptureAsync(window.Root, Path.Combine(directory, "news-unread.png"));
+        window.SetPaneOpenForTest(true);
+        await Task.Delay(800);
+        await CaptureAsync(window.Root, Path.Combine(directory, "news-unread-pane.png"));
+        window.SetPaneOpenForTest(false);
+        await Task.Delay(800);
 
         await news.LoadAvailableAsync(banner.Available ?? throw new InvalidOperationException("Aucune mise à jour proposée."));
         window.ShowAvailableNews();

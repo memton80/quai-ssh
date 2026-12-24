@@ -111,7 +111,12 @@
                         <FontIcon Glyph="&#xE789;" />
                     </NavigationViewItem.Icon>
                     <NavigationViewItem.InfoBadge>
-                        <InfoBadge Visibility="{x:Bind ui:UiHelpers.VisibleIf(News.HasUnread), Mode=OneWay}" />
+                        <!-- 8 px, contre l'icône : le point par défaut (4 px, dans l'angle) passe inaperçu. -->
+                        <InfoBadge
+                            MinWidth="8"
+                            MinHeight="8"
+                            Margin="0,4,4,0"
+                            Visibility="{x:Bind ui:UiHelpers.VisibleIf(News.HasUnread), Mode=OneWay}" />
                     </NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
 

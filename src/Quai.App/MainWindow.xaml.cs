@@ -137,6 +137,9 @@ public sealed partial class MainWindow : Window
         await Task.Delay(1000);
     }
 
+    /// <summary>Test de fumée : volet déplié ou replié, dans le mode d'affichage du moment.</summary>
+    internal void SetPaneOpenForTest(bool open) => NavView.IsPaneOpen = open;
+
     internal void RestorePaneForTest()
     {
         NavView.IsPaneOpen = false;
