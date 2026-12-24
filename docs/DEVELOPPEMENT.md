@@ -14,9 +14,10 @@ tests/Quai.Core.Tests/  tests xUnit (unitaires + intégration contre un vrai Ope
 tests/integration/      script qui démarre le serveur OpenSSH de test
 installer/Quai.iss      script Inno Setup de l'installateur
 docs/DECISIONS.md       journal des choix techniques
+CHANGELOG.md            notes de version, affichées dans l'application (page « Nouveautés »)
 ```
 
-Briques : .NET 10, Windows App SDK 2 (WinUI 3, non packagé, auto-contenu), [SSH.NET](https://github.com/sshnet/SSH.NET), `System.IO.Ports` (port série, paquet officiel de .NET), le moteur de [Windows Terminal](https://github.com/microsoft/terminal) (`Microsoft.Terminal.Control.dll`, licence MIT), CommunityToolkit (MVVM et contrôles), Serilog, Inno Setup.
+Briques : .NET 10, Windows App SDK 2 (WinUI 3, non packagé, auto-contenu), [SSH.NET](https://github.com/sshnet/SSH.NET), `System.IO.Ports` (port série, paquet officiel de .NET), le moteur de [Windows Terminal](https://github.com/microsoft/terminal) (`Microsoft.Terminal.Control.dll`, licence MIT), CommunityToolkit (MVVM et contrôles), [Markdig](https://github.com/xoofx/markdig) (lecture des notes de version), Serilog, Inno Setup.
 
 ## Tests
 
@@ -43,4 +44,22 @@ dotnet publish src/Quai.App/Quai.App.csproj -c Release -r win-x64 --self-contain
 
 Un job Linux exécute les tests d'intégration contre OpenSSH et sur des ports série virtuels (`socat`).
 
-**Releases automatiques** : la version se règle dans `Directory.Build.props` (`<Version>X.Y.Z</Version>`) ; quand un numéro sans tag arrive sur `main`, le CI le construit, crée le tag `vX.Y.Z` et publie installateurs et zips dans Releases. Pour sortir une version, il suffit de monter ce numéro.
+**Releases automatiques** : la version se règle dans `Directory.Build.props` (`<Version>X.Y.Z</Version>`) ; quand un numéro sans tag arrive sur `main`, le CI le construit, crée le tag `vX.Y.Z` et publie installateurs et zips dans Releases. Pour sortir une version : écrire ses notes en haut de `CHANGELOG.md`, puis monter ce numéro (un test échoue si les notes manquent).
+
+**Notes de version** : `CHANGELOG.md` est embarqué dans l'application et lu à l'étiquette de la release par les versions déjà installées. Forme attendue, écrite pour les utilisateurs :
+
+```markdown
+## 1.2.7 · Titre court
+
+*23 décembre 2026*
+
+Phrase d'introduction, facultative.
+
+### Nouveautés
+
+- **Sujet.** Ce que ça change pour l'utilisateur, `Ctrl+Maj+P` si besoin.
+
+> Remarque, facultative.
+```
+
+Rubriques : « Nouveautés », « Améliorations », « Corrections », « Sécurité ». Les liens et les images ne sont pas affichés dans l'application.
