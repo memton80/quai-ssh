@@ -2,6 +2,16 @@
 
 Ce qui change dans Quai SSH, de la version la plus récente à la plus ancienne. Ces notes s'affichent aussi dans l'application, page « Nouveautés ».
 
+## 1.3.0 · Les nouveautés dans l'application
+
+*24 décembre 2026*
+
+### Nouveautés
+
+- **Page « Nouveautés ».** Ce qui change à chaque version, directement dans Quai SSH, même hors ligne. Ouvrez-la avec le mégaphone, en bas de la barre de gauche.
+- **Un point après chaque mise à jour.** Il apparaît sur le mégaphone et disparaît quand vous ouvrez la page. Aucune fenêtre ne s'ouvre toute seule.
+- **Lire avant d'installer.** Quand une nouvelle version sort, « Voir les nouveautés » dans le bandeau montre ce qu'elle apporte.
+
 ## 1.2.7 · Vos fichiers mieux protégés
 
 *23 décembre 2026*
