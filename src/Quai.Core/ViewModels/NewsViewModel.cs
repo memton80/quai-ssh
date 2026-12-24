@@ -29,10 +29,15 @@ public sealed class NewsVersionViewModel(ReleaseNote note, string badge, bool is
 
     public bool HasBadge => badge.Length > 0;
 
+    public bool IsInstalled => HasBadge && !isAvailable;
+
     /// <summary>Publiée mais pas encore installée.</summary>
     public bool IsAvailable => isAvailable;
 
     public Uri GitHubPage => GitHubReleaseSource.VersionPage(Version);
+
+    /// <summary>Nom lu par les lecteurs d'écran dans la liste.</summary>
+    public override string ToString() => HasBadge ? $"{Heading}, {Badge}" : Heading;
 }
 
 /// <summary>
@@ -48,10 +53,13 @@ public sealed partial class NewsViewModel : ObservableObject
     private readonly ISettingsService _settings;
     private readonly IStrings _strings;
     private readonly ILogger _logger;
+    private readonly Func<IReadOnlyList<ReleaseNote>> _readInstalled;
+    private readonly string _currentVersion;
     private readonly SemVersion? _current;
+    private bool _loaded;
 
     public NewsViewModel(IReleaseNotesSource source, ISettingsService settings, IStrings strings, ILogger<NewsViewModel>? logger = null)
-        : this(source, settings, strings, EmbeddedReleaseNotes.Read(), AppInfo.Version, logger)
+        : this(source, settings, strings, EmbeddedReleaseNotes.Read, AppInfo.Version, logger)
     {
     }
 
@@ -59,7 +67,7 @@ public sealed partial class NewsViewModel : ObservableObject
         IReleaseNotesSource source,
         ISettingsService settings,
         IStrings strings,
-        IReadOnlyList<ReleaseNote> installed,
+        Func<IReadOnlyList<ReleaseNote>> readInstalled,
         string currentVersion,
         ILogger<NewsViewModel>? logger = null)
     {
@@ -67,17 +75,12 @@ public sealed partial class NewsViewModel : ObservableObject
         _settings = settings;
         _strings = strings;
         _logger = logger ?? (ILogger)NullLogger.Instance;
+        _readInstalled = readInstalled;
+        _currentVersion = currentVersion;
         _current = Parse(currentVersion);
-        foreach (var note in installed)
-        {
-            var badge = note.Version == currentVersion ? _strings.Get("News_Installed") : string.Empty;
-            Versions.Add(new NewsVersionViewModel(note, badge, isAvailable: false));
-        }
-
-        SelectedVersion = Find(currentVersion) ?? Versions.FirstOrDefault();
     }
 
-    /// <summary>De la plus récente à la plus ancienne.</summary>
+    /// <summary>De la plus récente à la plus ancienne ; vide avant <see cref="Load"/>.</summary>
     public ObservableCollection<NewsVersionViewModel> Versions { get; } = [];
 
     [ObservableProperty]
@@ -86,6 +89,27 @@ public sealed partial class NewsViewModel : ObservableObject
     /// <summary>Quai a été mis à jour et la page n'a pas encore été ouverte.</summary>
     [ObservableProperty]
     public partial bool HasUnread { get; set; }
+
+    /// <summary>
+    /// Lit les notes livrées avec l'application, une seule fois et au premier besoin (page ouverte, mise à jour) : le
+    /// démarrage habituel ne les lit pas.
+    /// </summary>
+    public void Load()
+    {
+        if (_loaded)
+        {
+            return;
+        }
+
+        _loaded = true;
+        foreach (var note in _readInstalled())
+        {
+            var badge = note.Version == _currentVersion ? _strings.Get("News_Installed") : string.Empty;
+            Versions.Add(new NewsVersionViewModel(note, badge, isAvailable: false));
+        }
+
+        SelectedVersion = Find(_currentVersion) ?? Versions.FirstOrDefault();
+    }
 
     /// <summary>Au démarrage : y a-t-il des notes que l'utilisateur n'a pas vues ?</summary>
     /// <param name="afterUpdate">Relancé par l'installateur au bout d'une mise à jour.</param>
@@ -105,6 +129,12 @@ public sealed partial class NewsViewModel : ObservableObject
             _settings.Update(s => s.LastSeenNotes = NothingSeen);
         }
 
+        if (_current is null || seen.ComparePrecedenceTo(_current) >= 0)
+        {
+            return;
+        }
+
+        Load();
         HasUnread = Versions.Any(v => !v.IsAvailable && IsBetween(v.Version, seen, _current));
     }
 
@@ -133,6 +163,7 @@ public sealed partial class NewsViewModel : ObservableObject
     /// </summary>
     public async Task LoadAvailableAsync(AvailableUpdate update, CancellationToken cancellationToken = default)
     {
+        Load();
         try
         {
             var latest = Parse(update.Version);
@@ -154,6 +185,7 @@ public sealed partial class NewsViewModel : ObservableObject
     /// <summary>Sélectionne une version ; faux si ses notes ne sont pas connues (la sélection ne change pas).</summary>
     public bool Show(string version)
     {
+        Load();
         if (Find(version) is not { } found)
         {
             return false;

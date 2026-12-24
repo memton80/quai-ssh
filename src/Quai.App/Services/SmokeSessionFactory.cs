@@ -1,5 +1,6 @@
 using System.Text;
 using Quai.Core.Models;
+using Quai.Core.ReleaseNotes;
 using Quai.Core.Serial;
 using Quai.Core.Services;
 using Quai.Core.Sftp;
@@ -231,9 +232,29 @@ internal sealed class SmokeFileLauncher : IFileLauncher
     }
 }
 
-/// <summary>Source de releases du test de fumée : aucune requête réseau.</summary>
-internal sealed class SmokeReleaseSource : IReleaseSource
+/// <summary>Source de releases et de notes du test de fumée : aucune requête réseau.</summary>
+internal sealed class SmokeReleaseSource : IReleaseSource, IReleaseNotesSource
 {
+    public const string NotesTitle = "Version de démonstration";
+
+    /// <summary>Un exemplaire de chaque élément que la page « Nouveautés » sait afficher (cinq).</summary>
+    public const string Notes = $"""
+        ## 99.0.0 · {NotesTitle}
+
+        *1 janvier 2099*
+
+        Une version fictive, avec du **gras** et du `code`.
+
+        ### Améliorations
+
+        - **Avec un sujet.** Et son explication, `Ctrl+Maj+1` compris.
+        - Sans sujet.
+
+        > Une remarque.
+        """;
+
+    Task<string?> IReleaseNotesSource.GetAsync(string tag, CancellationToken cancellationToken) => Task.FromResult<string?>(Notes);
+
     public Task<ReleaseInfo?> GetLatestAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<ReleaseInfo?>(new ReleaseInfo(SmokeSessionFactory.ReleaseTag, []));
 }

@@ -793,7 +793,7 @@
     <value>Rechercher les mises à jour</value>
   </data>
   <data name="Settings_UpdatesDescription" xml:space="preserve">
-    <value>Au démarrage, Quai SSH demande à GitHub le numéro de la dernière version publiée (rien sur vous ni sur vos connexions).</value>
+    <value>Au démarrage, Quai SSH demande à GitHub le numéro de la dernière version publiée et, s'il y en a une nouvelle, ses notes (rien sur vous ni sur vos connexions).</value>
   </data>
   <data name="Update_Install" xml:space="preserve">
     <value>Mettre à jour</value>
@@ -1166,5 +1166,29 @@
   </data>
   <data name="Feedback_BrowserFailedMessage" xml:space="preserve">
     <value>Quai SSH n'a pas pu ouvrir votre navigateur. Votre texte est dans le presse-papiers : ouvrez {0} pour le publier.</value>
+  </data>
+  <data name="Nav_News" xml:space="preserve">
+    <value>Nouveautés</value>
+  </data>
+  <data name="Nav_NewsUnread" xml:space="preserve">
+    <value>Nouveautés, non lues</value>
+  </data>
+  <data name="News_Title" xml:space="preserve">
+    <value>Nouveautés</value>
+  </data>
+  <data name="News_ListLabel" xml:space="preserve">
+    <value>Versions</value>
+  </data>
+  <data name="News_Installed" xml:space="preserve">
+    <value>Installée</value>
+  </data>
+  <data name="News_Available" xml:space="preserve">
+    <value>Disponible</value>
+  </data>
+  <data name="News_ViewOnGitHub" xml:space="preserve">
+    <value>Voir sur GitHub</value>
+  </data>
+  <data name="Update_SeeNews" xml:space="preserve">
+    <value>Voir les nouveautés</value>
   </data>
 </root>

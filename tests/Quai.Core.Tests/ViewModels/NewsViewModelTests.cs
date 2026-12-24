@@ -14,6 +14,7 @@ public sealed class NewsViewModelTests : IDisposable
 
     private readonly TempDirectory _temp = new();
     private readonly JsonSettingsService _settings;
+    private int _reads;
 
     public NewsViewModelTests() => _settings = new JsonSettingsService(_temp.File("settings.json"));
 
@@ -28,6 +29,7 @@ public sealed class NewsViewModelTests : IDisposable
         Assert.Equal(["", "News_Installed", ""], news.Versions.Select(v => v.Badge));
         Assert.Equal("1.1.0", news.SelectedVersion?.Version);
         Assert.Equal("1.1.0 · Un", news.SelectedVersion?.Heading);
+        Assert.Equal("1.1.0 · Un, News_Installed", news.SelectedVersion?.ToString());
         Assert.Equal("https://github.com/memton80/quai-ssh/releases/tag/v1.1.0", news.SelectedVersion?.GitHubPage.AbsoluteUri);
     }
 
@@ -73,6 +75,21 @@ public sealed class NewsViewModelTests : IDisposable
     {
         Assert.True(Started("1.2.0", afterUpdate: true).HasUnread);
         Assert.True(Started("1.2.0").HasUnread);
+    }
+
+    [Fact]
+    public void The_notes_are_read_once_and_never_by_an_ordinary_start()
+    {
+        Started("1.2.0");
+        var news = Started("1.2.0");
+        Assert.Equal(0, _reads);
+
+        news.Load();
+        news.Load();
+        Assert.True(news.Show("1.1.0"));
+
+        Assert.Equal(1, _reads);
+        Assert.Equal("1.1.0", news.SelectedVersion?.Version);
     }
 
     [Fact]
@@ -171,6 +188,7 @@ public sealed class NewsViewModelTests : IDisposable
     public void The_application_shows_its_own_notes()
     {
         var news = new NewsViewModel(new FakeSource(null), _settings, new KeyStrings());
+        news.Load();
 
         Assert.Equal(EmbeddedReleaseNotes.Read().Count, news.Versions.Count);
         Assert.Equal(AppInfo.Version, news.SelectedVersion?.Version);
@@ -178,13 +196,26 @@ public sealed class NewsViewModelTests : IDisposable
 
     private NewsViewModel Started(string version, bool afterUpdate = false)
     {
-        var news = News(version);
+        var news = Unloaded(version);
         news.Start(afterUpdate);
         return news;
     }
 
-    private NewsViewModel News(string version, FakeSource? source = null) =>
-        new(source ?? new FakeSource(null), _settings, new KeyStrings(), ReleaseNotesParser.Parse(Installed), version);
+    private NewsViewModel News(string version, FakeSource? source = null)
+    {
+        var news = Unloaded(version, source);
+        news.Load();
+        return news;
+    }
+
+    private NewsViewModel Unloaded(string version, FakeSource? source = null) =>
+        new(source ?? new FakeSource(null), _settings, new KeyStrings(), ReadInstalled, version);
+
+    private IReadOnlyList<ReleaseNote> ReadInstalled()
+    {
+        _reads++;
+        return ReleaseNotesParser.Parse(Installed);
+    }
 
     private static AvailableUpdate Update(string version) =>
         new(version, $"v{version}", GitHubReleaseSource.VersionPage(version));

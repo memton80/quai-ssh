@@ -816,6 +816,9 @@ internal static class SmokeTest
         PaintBackground(window);
         await Task.Delay(700);
         await CaptureAsync(window.Root, Path.Combine(directory, "settings-dark.png"));
+        window.NavigateTo(MainWindow.NewsTag);
+        await Task.Delay(700);
+        await CaptureAsync(window.Root, Path.Combine(directory, "news-dark.png"));
 
         var reloaded = new JsonSettingsService(services.GetRequiredService<AppPaths>()).Current;
         if (reloaded.Theme != AppTheme.Dark || reloaded.TerminalFontSize != 17)
@@ -852,9 +855,41 @@ internal static class SmokeTest
         window.NavigateTo(MainWindow.ConnectionsTag);
         await Task.Delay(700);
         await CaptureAsync(window.Root, Path.Combine(directory, "update-banner.png"));
+        await NewsAsync(window, banner, directory);
+        report.Add("page « Nouveautés » : OK");
         banner.IsOpen = false;
         await Task.Delay(300);
         report.Add("bandeau de mise à jour : OK");
+    }
+
+    /// <summary>
+    /// Page « Nouveautés » : point après une mise à jour, effacé en ouvrant la page ; « Voir les nouveautés » du bandeau
+    /// ouvre les notes de la version proposée (fictive, sans réseau).
+    /// </summary>
+    private static async Task NewsAsync(MainWindow window, UpdateBannerViewModel banner, string directory)
+    {
+        var news = window.News;
+        news.HasUnread = true;
+        await Task.Delay(300);
+        await CaptureAsync(window.Root, Path.Combine(directory, "news-unread.png"));
+
+        await news.LoadAvailableAsync(banner.Available ?? throw new InvalidOperationException("Aucune mise à jour proposée."));
+        window.ShowAvailableNews();
+        await Task.Delay(700);
+        await CaptureAsync(window.Root, Path.Combine(directory, "news-available.png"));
+
+        var page = window.FindPage(MainWindow.NewsTag) as Views.NewsPage
+            ?? throw new InvalidOperationException("Page « Nouveautés » introuvable.");
+        var (heading, blocks) = page.ShownForTest;
+        if (page.Visibility != Visibility.Visible || heading != $"99.0.0 · {SmokeReleaseSource.NotesTitle}" || blocks != 5)
+        {
+            throw new InvalidOperationException($"Les notes de la version proposée ne s'affichent pas (« {heading} », {blocks} éléments).");
+        }
+
+        if (news.HasUnread || news.Versions.Count < 2)
+        {
+            throw new InvalidOperationException($"Page « Nouveautés » : point toujours affiché ({news.HasUnread}) ou notes embarquées absentes ({news.Versions.Count}).");
+        }
     }
 
     /// <summary>
